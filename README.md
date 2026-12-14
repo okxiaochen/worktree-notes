@@ -4,11 +4,19 @@ A [Paseo](https://github.com/getpaseo/paseo) plugin: a Notes panel in the Explor
 
 ## Install
 
-Plugins must be enabled on the daemon (`"pluginsEnabled": true` in `$PASEO_HOME/config.json`, then `paseo reload`). Then:
+Requires Paseo 0.21.3 or later with plugins enabled (`"pluginsEnabled": true` in `$PASEO_HOME/config.json`, then `paseo reload`). Install from Git, or paste the same source into **Settings → Plugins → Plugin source**:
+
+```bash
+paseo plugin add git:OWNER/worktree-notes
+```
+
+Or from a local checkout:
 
 ```bash
 paseo plugin install /path/to/worktree-notes
 ```
+
+Installing runs `npm ci --omit=dev --ignore-scripts` (the `build` step in `paseo-plugin.json`) to fetch the CodeMirror packages, so the daemon host needs npm. React, React Native, zod and the Paseo SDK come from Paseo itself and stay in `devDependencies`.
 
 The first time the app loads the plugin it asks whether to allow it. In the Explorer, open the `+` menu and pick Notes.
 

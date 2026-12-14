@@ -6,6 +6,12 @@ Notes are Markdown files in `.paseo/notes/` inside the worktree. The folder gets
 
 Agents are told about the notes when they open. They read them before substantial work, save plans and documents there instead of only answering in chat, and keep `todo.md` current. The panel updates as soon as a note changes on disk, whether an agent, a terminal or another client changed it.
 
+## Where your notes go
+
+Notes stay on the machine that runs the Paseo daemon, in each worktree's `.paseo/notes/` folder. The plugin sends nothing over the network. Agents read the notes like any other file, so what an agent reads, and the text you send with Ask in chat or Side chat, goes to that agent's provider as part of its prompt.
+
+Installing runs `npm ci` once on the daemon host to fetch the CodeMirror editor packages listed in the plugin's lock file.
+
 ## Editing and asking
 
 On desktop and web, switch a note to Edit to change it. Edits save as you type. If the note changed on disk while you had unsaved edits, the panel asks whether to reload it or overwrite it.

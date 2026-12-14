@@ -141,7 +141,7 @@ class NotesFolderWatch {
 const watches = new Map<string, NotesFolderWatch>();
 
 /** One watch per notes folder, shared by every subscriber showing that worktree. */
-function follow(directory: string, listener: Listener): () => void {
+export function follow(directory: string, listener: Listener): () => void {
   let folder = watches.get(directory);
   if (!folder) {
     folder = new NotesFolderWatch(directory);

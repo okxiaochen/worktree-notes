@@ -1,29 +1,20 @@
-<!--
-OVERVIEW.md is required to list your plugin in the registry. Keep it beside
-paseo-plugin.json in your repository at the pinned commit and in your npm package.
-Replace this comment with useful facts before publishing.
+Worktree Notes adds a Notes panel to the Explorer. Each worktree gets its own notes: links to key documents such as a PRD, tech spec or test report, the current technical plan, a todo list, and any other Markdown document you or an agent want to keep. The panel shows the notes of the worktree you are in and switches when you switch worktrees.
 
-This overview is for people choosing a plugin in Paseo, on the plugin page under
-its install command. README assumes a GitHub audience and includes technical
-details, installation instructions, and badges. Long, AI-generated READMEs leave
-people reading past that material to understand what the plugin does.
+## How it works
 
-Write these parts in order, including only what helps someone decide to install:
+Notes are Markdown files in `.paseo/notes/` inside the worktree. The folder gets its own `.gitignore`, so notes never enter Git, in any repository. Creating the notes from the panel adds `resources.md`, `plan.md` and `todo.md`; any other `.md` file in the folder shows up too.
 
-1. Describe what your plugin is and does in plain terms first.
-2. Explain how it works only when it is not obvious.
-3. Explain setup when needed: settings, accounts, tokens, providers, tools, or
-   other plugins. Include applicable daemon version and operating system
-   requirements. Setup guidance is allowed; installation instructions are not.
-4. Explain capabilities and settings worth understanding, what each option does,
-   what the plugin reads or sends and where, permissions, and known limits.
+Agents are told about the notes when they open. They read them before substantial work, save plans and documents there instead of only answering in chat, and keep `todo.md` current. The panel updates as soon as a note changes on disk, whether an agent, a terminal or another client changed it.
 
-Length follows complexity; a theme needs one paragraph. Choose headings only
-when they help. Use sentence case and plain factual language, with no em dashes.
-Omit installation commands, badges, changelog, contributing or license sections,
-marketing, and unsupported claims. Avoid implementation filler such as empty
-cleanup functions, theme-token field lists, or lists of absent features.
+## Editing and asking
 
-To translate the overview, add a whole copy beside this file named for the
-language, such as OVERVIEW.zh-CN.md. Readers in that language see it instead.
--->
+On desktop and web, switch a note to Edit to change it. Edits save as you type. If the note changed on disk while you had unsaved edits, the panel asks whether to reload it or overwrite it.
+
+Select text in the editor to ask about it. Ask in chat puts the note's path, the line numbers, the quoted text and your question into the focused agent's message box without sending it. Side chat starts a child agent with the same provider and model, opens it in the Explorer and leaves the main agent undisturbed.
+
+## Limits
+
+- Selecting text to ask works in Edit mode only.
+- Phones show notes read-only.
+- Providers that do not take system instructions, such as ACP providers, are not told about the notes. Codex needs 0.121.0 or later.
+- Requires Paseo 0.21.3 or later. Tested on macOS and Linux.

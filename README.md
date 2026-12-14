@@ -1,0 +1,54 @@
+# Worktree Notes
+
+A [Paseo](https://github.com/getpaseo/paseo) plugin: a Notes panel in the Explorer for each worktree's resources, plan and todo list, kept in `.paseo/notes/` and out of Git. See [OVERVIEW.md](OVERVIEW.md) for what it does.
+
+## Install
+
+Plugins must be enabled on the daemon (`"pluginsEnabled": true` in `$PASEO_HOME/config.json`, then `paseo reload`). Then:
+
+```bash
+paseo plugin install /path/to/worktree-notes
+```
+
+The first time the app loads the plugin it asks whether to allow it. In the Explorer, open the `+` menu and pick Notes.
+
+## Develop
+
+```bash
+npm install
+npm run typecheck
+npm run check:watch   # checks the notes folder watcher on this machine
+```
+
+After changing code, run `paseo plugin reload worktree-notes`. Use a dev daemon (`npm run dev:server` in a Paseo checkout) rather than the daemon that runs your agents.
+
+| Path                           | What it holds                                                              |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `shared/notes.ts`              | RPC and subscription contracts                                             |
+| `server/notes.ts`              | List, read, write and create notes; resolves the folder from the workspace |
+| `server/watch.ts`              | The folder watcher shared by every panel showing a worktree                |
+| `server/agent-instructions.ts` | The `agent.open.before` hook that tells agents about the notes             |
+| `client/notes-panel.tsx`       | The panel, preview and editor                                              |
+| `client/ask-bar.tsx`           | Ask in chat and Side chat for selected text                                |
+| `client/web.ts`                | CodeMirror; the only file that touches the DOM                             |
+
+### Why the watcher looks the way it does
+
+- It watches the notes folder itself, one level deep. Linux spends one inotify watch per watched directory, and notes have no subfolders.
+- It watches the folder, not each file. Editors and agents save by writing a temp file and renaming it, which ends a watch on the old file.
+- It rereads the whole folder after a short debounce instead of trusting event details. macOS merges events and can omit the file name.
+- It polls every 3 seconds while the folder is missing or `fs.watch` fails (for example ENOSPC when Linux runs out of inotify watches), and watches again once the folder is back. While watching, it also polls every 15 seconds in case an event is lost.
+
+### Check the watcher on Linux
+
+From a Mac with Docker:
+
+```bash
+docker run --rm -v "$PWD":/src:ro node:22-bookworm-slim bash -c 'mkdir /work && cd /src && tar --exclude=node_modules --exclude=.git --exclude=.paseo -cf - . | tar -xf - -C /work && cd /work && npm ci && npm run check:watch'
+```
+
+Add `-e WATCH_FAILS=1` to make every `fs.watch` throw ENOSPC and check that polling alone keeps up.
+
+### Agents and the Claude login
+
+A dev daemon started from inside the Claude desktop app inherits its `CLAUDE*` environment variables, and the Claude agents it starts cannot use your login. Start the dev daemon from your own terminal, and log in the `claude` command line with `claude auth login`.

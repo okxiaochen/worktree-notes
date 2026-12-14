@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { initNotesHandler, listNotesHandler, readNoteHandler, writeNoteHandler } from "./server/notes";
+import { appendNotesInstructions } from "./server/agent-instructions";
 import { watchNotesHandler } from "./server/watch";
 import {
   notesInitRpc,
@@ -15,5 +16,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(notesReadRpc, readNoteHandler);
   server.handle(notesWriteRpc, writeNoteHandler);
   server.handle(notesWatchSubscription, watchNotesHandler);
-  return () => {};
+  const removeHook = server.addHook("agent.open.before", appendNotesInstructions);
+  return () => removeHook();
 }

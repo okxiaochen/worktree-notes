@@ -24,7 +24,10 @@ const NOTES_GITIGNORE = "*\n";
 type NoteFile = { name: string; mtimeMs: number };
 
 /** Resolves the notes folder from the daemon's own record of the workspace, never a client path. */
-export async function notesDirectory(workspaceId: string, { paseo }: PluginHandlerContext): Promise<string> {
+export async function notesDirectory(
+  workspaceId: string,
+  { paseo }: Pick<PluginHandlerContext, "paseo">,
+): Promise<string> {
   const workspace = await paseo.workspaces.ref(workspaceId).refresh();
   if (!workspace?.workspaceDirectory) throw new Error(`Workspace ${workspaceId} has no directory`);
   return path.join(workspace.workspaceDirectory, ".paseo", "notes");

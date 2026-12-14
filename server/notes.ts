@@ -1,0 +1,138 @@
+import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import {
+  DEFAULT_NOTES,
+  NOTE_NAME_PATTERN,
+  type notesInitRpc,
+  type notesListRpc,
+  type notesReadRpc,
+  type notesWriteRpc,
+} from "../shared/notes";
+
+const DEFAULT_CONTENT: Record<(typeof DEFAULT_NOTES)[number], string> = {
+  "resources.md": "# Resources\n\n| Resource | Notes |\n| --- | --- |\n|  |  |\n",
+  "plan.md": "# Plan\n\n",
+  "todo.md": "# Todo\n\n- [ ] \n",
+};
+
+// Keeps notes out of Git in any repository: a `*` pattern ignores the folder and itself.
+const NOTES_GITIGNORE = "*\n";
+
+type NoteFile = { name: string; mtimeMs: number };
+
+/** Resolves the notes folder from the daemon's own record of the workspace, never a client path. */
+async function notesDirectory(workspaceId: string, { paseo }: PluginHandlerContext): Promise<string> {
+  const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+  if (!workspace?.workspaceDirectory) throw new Error(`Workspace ${workspaceId} has no directory`);
+  return path.join(workspace.workspaceDirectory, ".paseo", "notes");
+}
+
+function notePath(directory: string, name: string): string {
+  if (!NOTE_NAME_PATTERN.test(name) || path.basename(name) !== name) {
+    throw new Error(`Invalid note name: ${name}`);
+  }
+  return path.join(directory, name);
+}
+
+/** Rejects symlinks so a note can never point outside the notes folder. */
+async function assertRegularFile(file: string): Promise<void> {
+  const info = await lstat(file);
+  if (!info.isFile()) throw new Error(`${path.basename(file)} is not a regular file`);
+}
+
+async function listNotes(directory: string): Promise<NoteFile[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const notes = await Promise.all(
+    entries
+      .filter((entry) => entry.isFile() && NOTE_NAME_PATTERN.test(entry.name))
+      .map(async (entry) => ({
+        name: entry.name,
+        mtimeMs: (await stat(path.join(directory, entry.name))).mtimeMs,
+      })),
+  );
+  return notes.sort((a, b) => noteOrder(a.name) - noteOrder(b.name) || a.name.localeCompare(b.name));
+}
+
+/** Default notes first, in their fixed order; everything else after them by name. */
+function noteOrder(name: string): number {
+  const index = (DEFAULT_NOTES as readonly string[]).indexOf(name);
+  return index === -1 ? DEFAULT_NOTES.length : index;
+}
+
+function isMissing(cause: unknown): boolean {
+  return (cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+/** Writes beside the target, then renames, so a reader never sees a half-written note. */
+async function writeAtomically(file: string, text: string): Promise<void> {
+  const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temporary, text, "utf8");
+  await rename(temporary, file);
+}
+
+export async function listNotesHandler(
+  { workspaceId }: RpcInput<typeof notesListRpc>,
+  context: PluginHandlerContext,
+): Promise<RpcOutput<typeof notesListRpc>> {
+  const directory = await notesDirectory(workspaceId, context);
+  try {
+    return { directory, exists: true, files: await listNotes(directory) };
+  } catch (cause) {
+    if (isMissing(cause)) return { directory, exists: false, files: [] };
+    throw cause;
+  }
+}
+
+export async function initNotesHandler(
+  { workspaceId }: RpcInput<typeof notesInitRpc>,
+  context: PluginHandlerContext,
+): Promise<RpcOutput<typeof notesInitRpc>> {
+  const directory = await notesDirectory(workspaceId, context);
+  await mkdir(directory, { recursive: true });
+  // `wx` leaves an existing file alone: initialising twice never overwrites a note.
+  await writeFile(path.join(directory, ".gitignore"), NOTES_GITIGNORE, { flag: "wx" }).catch(
+    ignoreExisting,
+  );
+  for (const name of DEFAULT_NOTES) {
+    await writeFile(path.join(directory, name), DEFAULT_CONTENT[name], { flag: "wx" }).catch(
+      ignoreExisting,
+    );
+  }
+  return { files: await listNotes(directory) };
+}
+
+function ignoreExisting(cause: unknown): void {
+  if ((cause as NodeJS.ErrnoException | undefined)?.code !== "EEXIST") throw cause;
+}
+
+export async function readNoteHandler(
+  { workspaceId, name }: RpcInput<typeof notesReadRpc>,
+  context: PluginHandlerContext,
+): Promise<RpcOutput<typeof notesReadRpc>> {
+  const file = notePath(await notesDirectory(workspaceId, context), name);
+  await assertRegularFile(file);
+  const [text, info] = await Promise.all([readFile(file, "utf8"), stat(file)]);
+  return { text, mtimeMs: info.mtimeMs };
+}
+
+export async function writeNoteHandler(
+  { workspaceId, name, text, expectedMtimeMs }: RpcInput<typeof notesWriteRpc>,
+  context: PluginHandlerContext,
+): Promise<RpcOutput<typeof notesWriteRpc>> {
+  const directory = await notesDirectory(workspaceId, context);
+  const file = notePath(directory, name);
+  await mkdir(directory, { recursive: true });
+  try {
+    await assertRegularFile(file);
+    const current = (await stat(file)).mtimeMs;
+    if (expectedMtimeMs !== undefined && current !== expectedMtimeMs) {
+      return { status: "conflict", mtimeMs: current };
+    }
+  } catch (cause) {
+    if (!isMissing(cause)) throw cause;
+  }
+  await writeAtomically(file, text);
+  return { status: "saved", mtimeMs: (await stat(file)).mtimeMs };
+}

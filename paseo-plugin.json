@@ -1,0 +1,9 @@
+{
+  "id": "worktree-notes",
+  "name": "Worktree Notes",
+  "description": "Notes, plans and todos that live with each worktree, in the Explorer sidebar",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.3"
+  }
+}

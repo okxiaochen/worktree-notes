@@ -2,6 +2,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { EditorView, EditorViewConfig } from "@codemirror/view";
 import { Platform } from "react-native";
 
+/** The text the user selected in the editor, with 1-based line numbers. */
+export interface NoteSelection {
+  text: string;
+  fromLine: number;
+  toLine: number;
+}
+
 export interface NoteEditorHandle {
   /** Replaces the editor's text without reporting it as an edit. */
   setText(text: string): void;
@@ -17,6 +24,7 @@ export function mountEditor(
   text: string,
   theme: PluginTheme,
   onChange: (text: string) => void,
+  onSelect: (selection: NoteSelection | null) => void,
 ): NoteEditorHandle | null {
   if (Platform.OS !== "web" || !parent) return null;
   const { EditorState } = require("@codemirror/state") as typeof import("@codemirror/state");
@@ -51,6 +59,7 @@ export function mountEditor(
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !applyingHostText) onChange(update.state.doc.toString());
+          if (update.selectionSet || update.docChanged) onSelect(selectionOf(update.state));
         }),
       ],
     }),
@@ -83,5 +92,17 @@ export function mountEditor(
     destroy() {
       view.destroy();
     },
+  };
+}
+
+function selectionOf(state: import("@codemirror/state").EditorState): NoteSelection | null {
+  const range = state.selection.main;
+  if (range.empty) return null;
+  const text = state.sliceDoc(range.from, range.to);
+  if (text.trim() === "") return null;
+  return {
+    text,
+    fromLine: state.doc.lineAt(range.from).number,
+    toLine: state.doc.lineAt(range.to).number,
   };
 }

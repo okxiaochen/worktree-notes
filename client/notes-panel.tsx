@@ -18,7 +18,8 @@ import {
   notesWatchSubscription,
   notesWriteRpc,
 } from "../shared/notes";
-import { type NoteEditorHandle, mountEditor } from "./web";
+import { AskBar } from "./ask-bar";
+import { type NoteEditorHandle, type NoteSelection, mountEditor } from "./web";
 
 const SAVE_DELAY_MS = 500;
 
@@ -130,6 +131,7 @@ export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspaceP
           workspaceId={workspaceId}
           name={selected}
           diskMtimeMs={diskMtimeMs}
+          notePath={`${list.data.directory}/${selected}`}
           theme={theme}
           tab={tab}
         />
@@ -166,9 +168,11 @@ function NoteEditor({
   workspaceId,
   name,
   diskMtimeMs,
+  notePath,
   theme,
   tab,
-}: NoteProps & Pick<PluginWorkspacePanelProps, "tab"> & { diskMtimeMs: number | undefined }) {
+}: NoteProps &
+  Pick<PluginWorkspacePanelProps, "tab"> & { diskMtimeMs: number | undefined; notePath: string }) {
   const readNote = useRpc(notesReadRpc);
   const writeNote = useRpc(notesWriteRpc);
   const queryClient = useQueryClient();
@@ -183,6 +187,7 @@ function NoteEditor({
   const saving = useRef(false);
   const [status, setStatus] = useState<EditorStatus>("loading");
   const [error, setError] = useState<string | null>(null);
+  const [selection, setSelection] = useState<NoteSelection | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -241,7 +246,7 @@ function NoteEditor({
       setModified(true);
       clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => void save(false), SAVE_DELAY_MS);
-    });
+    }, setSelection);
     return () => {
       editor.current?.destroy();
       editor.current = null;
@@ -286,6 +291,9 @@ function NoteEditor({
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <View ref={parent} style={styles.editor} />
       {status === "loading" && !error ? <Loading /> : null}
+      {selection ? (
+        <AskBar workspaceId={workspaceId} notePath={notePath} selection={selection} theme={theme} />
+      ) : null}
     </View>
   );
 }

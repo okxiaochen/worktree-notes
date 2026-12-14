@@ -1,11 +1,23 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { type PluginWorkspacePanelProps, useRpc, useTabState } from "@getpaseo/plugin/client";
+import {
+  type PluginWorkspacePanelProps,
+  useRpc,
+  useSubscription,
+  useTabState,
+} from "@getpaseo/plugin/client";
 import { Loading, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
-import { notesInitRpc, notesListRpc, notesReadRpc, notesWriteRpc } from "../shared/notes";
+import {
+  type NotesListing,
+  notesInitRpc,
+  notesListRpc,
+  notesReadRpc,
+  notesWatchSubscription,
+  notesWriteRpc,
+} from "../shared/notes";
 import { type NoteEditorHandle, mountEditor } from "./web";
 
 const SAVE_DELAY_MS = 500;
@@ -33,6 +45,18 @@ export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspaceP
   const init = useMutation({
     mutationFn: () => initNotes({ workspaceId }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: notesKey(workspaceId) }),
+  });
+  // The daemon pushes the listing whenever a note changes on disk, from an agent, a terminal or
+  // another client. A changed mtime means that note's text is stale.
+  useSubscription(notesWatchSubscription, { workspaceId }, (listing) => {
+    const previous = queryClient.getQueryData<NotesListing>(notesKey(workspaceId));
+    queryClient.setQueryData(notesKey(workspaceId), listing);
+    const before = new Map(previous?.files.map((file) => [file.name, file.mtimeMs]));
+    for (const file of listing.files) {
+      if (before.has(file.name) && before.get(file.name) !== file.mtimeMs) {
+        void queryClient.invalidateQueries({ queryKey: noteKey(workspaceId, file.name) });
+      }
+    }
   });
   const refresh = useCallback(
     () => void queryClient.invalidateQueries({ queryKey: notesKey(workspaceId) }),
@@ -69,6 +93,7 @@ export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspaceP
   }
 
   const selected = files.some((file) => file.name === state.file) ? state.file! : files[0]!.name;
+  const diskMtimeMs = files.find((file) => file.name === selected)?.mtimeMs;
   const canEdit = layout.platform === "web";
   const view = canEdit ? state.view : "preview";
 
@@ -100,7 +125,14 @@ export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspaceP
         <TextButton label="Refresh" theme={theme} onPress={refresh} />
       </View>
       {view === "edit" ? (
-        <NoteEditor key={selected} workspaceId={workspaceId} name={selected} theme={theme} tab={tab} />
+        <NoteEditor
+          key={selected}
+          workspaceId={workspaceId}
+          name={selected}
+          diskMtimeMs={diskMtimeMs}
+          theme={theme}
+          tab={tab}
+        />
       ) : (
         <NotePreview key={selected} workspaceId={workspaceId} name={selected} theme={theme} />
       )}
@@ -127,10 +159,16 @@ function NotePreview({ workspaceId, name, theme }: NoteProps) {
 type EditorStatus = "loading" | "ready" | "conflict";
 
 /**
- * Reads the note once and saves 500 ms after the last keystroke. A save whose note changed on disk
- * since it was read becomes a conflict: Reload or Overwrite.
+ * Reads the note and saves 500 ms after the last keystroke. When the note changes on disk, a clean
+ * editor reloads it; an editor with unsaved edits asks first: Reload or Overwrite.
  */
-function NoteEditor({ workspaceId, name, theme, tab }: NoteProps & Pick<PluginWorkspacePanelProps, "tab">) {
+function NoteEditor({
+  workspaceId,
+  name,
+  diskMtimeMs,
+  theme,
+  tab,
+}: NoteProps & Pick<PluginWorkspacePanelProps, "tab"> & { diskMtimeMs: number | undefined }) {
   const readNote = useRpc(notesReadRpc);
   const writeNote = useRpc(notesWriteRpc);
   const queryClient = useQueryClient();
@@ -142,6 +180,7 @@ function NoteEditor({ workspaceId, name, theme, tab }: NoteProps & Pick<PluginWo
   const mtime = useRef<number | undefined>(undefined);
   const unsaved = useRef<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saving = useRef(false);
   const [status, setStatus] = useState<EditorStatus>("loading");
   const [error, setError] = useState<string | null>(null);
 
@@ -165,6 +204,7 @@ function NoteEditor({ workspaceId, name, theme, tab }: NoteProps & Pick<PluginWo
     async (force: boolean) => {
       const next = unsaved.current;
       if (next === null) return;
+      saving.current = true;
       try {
         const result = await writeNote({
           workspaceId,
@@ -180,6 +220,8 @@ function NoteEditor({ workspaceId, name, theme, tab }: NoteProps & Pick<PluginWo
       } catch (cause) {
         setError(messageOf(cause));
         return;
+      } finally {
+        saving.current = false;
       }
       if (unsaved.current === next) {
         unsaved.current = null;
@@ -223,6 +265,14 @@ function NoteEditor({ workspaceId, name, theme, tab }: NoteProps & Pick<PluginWo
       }
     };
   }, [load, name, queryClient, workspaceId, writeNote]);
+
+  // Someone else wrote the note. Our own save is told apart by the mtime it returned.
+  useEffect(() => {
+    if (status === "loading" || saving.current) return;
+    if (diskMtimeMs === undefined || diskMtimeMs === mtime.current) return;
+    if (unsaved.current === null) void load();
+    else setStatus("conflict");
+  }, [diskMtimeMs, load, status]);
 
   return (
     <View style={styles.body}>

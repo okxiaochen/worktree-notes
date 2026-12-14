@@ -60,7 +60,22 @@ export function mountEditor(
       if (view.state.doc.toString() === next) return;
       applyingHostText = true;
       try {
-        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
+        // Replace only the part that differs, so the cursor and scroll stay put when an agent
+        // appends a line or edits elsewhere in the note.
+        const current = view.state.doc.toString();
+        let start = 0;
+        while (start < current.length && start < next.length && current[start] === next[start]) start++;
+        let end = 0;
+        while (
+          end < current.length - start &&
+          end < next.length - start &&
+          current[current.length - 1 - end] === next[next.length - 1 - end]
+        ) {
+          end++;
+        }
+        view.dispatch({
+          changes: { from: start, to: current.length - end, insert: next.slice(start, next.length - end) },
+        });
       } finally {
         applyingHostText = false;
       }

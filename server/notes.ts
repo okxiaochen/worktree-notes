@@ -5,6 +5,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import {
   DEFAULT_NOTES,
   NOTE_NAME_PATTERN,
+  type NotesListing,
   type notesInitRpc,
   type notesListRpc,
   type notesReadRpc,
@@ -23,7 +24,7 @@ const NOTES_GITIGNORE = "*\n";
 type NoteFile = { name: string; mtimeMs: number };
 
 /** Resolves the notes folder from the daemon's own record of the workspace, never a client path. */
-async function notesDirectory(workspaceId: string, { paseo }: PluginHandlerContext): Promise<string> {
+export async function notesDirectory(workspaceId: string, { paseo }: PluginHandlerContext): Promise<string> {
   const workspace = await paseo.workspaces.ref(workspaceId).refresh();
   if (!workspace?.workspaceDirectory) throw new Error(`Workspace ${workspaceId} has no directory`);
   return path.join(workspace.workspaceDirectory, ".paseo", "notes");
@@ -44,14 +45,20 @@ async function assertRegularFile(file: string): Promise<void> {
 
 async function listNotes(directory: string): Promise<NoteFile[]> {
   const entries = await readdir(directory, { withFileTypes: true });
-  const notes = await Promise.all(
+  const stats = await Promise.all(
     entries
       .filter((entry) => entry.isFile() && NOTE_NAME_PATTERN.test(entry.name))
-      .map(async (entry) => ({
-        name: entry.name,
-        mtimeMs: (await stat(path.join(directory, entry.name))).mtimeMs,
-      })),
+      .map(async (entry): Promise<NoteFile | null> => {
+        try {
+          return { name: entry.name, mtimeMs: (await stat(path.join(directory, entry.name))).mtimeMs };
+        } catch (cause) {
+          // Removed or renamed between readdir and stat, as an agent's save does: skip it.
+          if (isMissing(cause)) return null;
+          throw cause;
+        }
+      }),
   );
+  const notes = stats.filter((note): note is NoteFile => note !== null);
   return notes.sort((a, b) => noteOrder(a.name) - noteOrder(b.name) || a.name.localeCompare(b.name));
 }
 
@@ -72,17 +79,21 @@ async function writeAtomically(file: string, text: string): Promise<void> {
   await rename(temporary, file);
 }
 
-export async function listNotesHandler(
-  { workspaceId }: RpcInput<typeof notesListRpc>,
-  context: PluginHandlerContext,
-): Promise<RpcOutput<typeof notesListRpc>> {
-  const directory = await notesDirectory(workspaceId, context);
+/** The folder's notes, or `exists: false` when the folder is not there yet. */
+export async function readListing(directory: string): Promise<NotesListing> {
   try {
     return { directory, exists: true, files: await listNotes(directory) };
   } catch (cause) {
     if (isMissing(cause)) return { directory, exists: false, files: [] };
     throw cause;
   }
+}
+
+export async function listNotesHandler(
+  { workspaceId }: RpcInput<typeof notesListRpc>,
+  context: PluginHandlerContext,
+): Promise<RpcOutput<typeof notesListRpc>> {
+  return readListing(await notesDirectory(workspaceId, context));
 }
 
 export async function initNotesHandler(

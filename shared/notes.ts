@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /** A note is a Markdown file directly inside `<worktree>/.paseo/notes/`. */
@@ -13,14 +13,28 @@ const noteFile = z.object({
   mtimeMs: z.number(),
 });
 
+const notesListing = z.object({
+  directory: z.string(),
+  exists: z.boolean(),
+  files: z.array(noteFile),
+});
+
+export type NotesListing = z.infer<typeof notesListing>;
+
 export const notesListRpc = defineRpc({
   name: "notes.list",
   input: z.object({ workspaceId: z.string().min(1) }),
-  output: z.object({
-    directory: z.string(),
-    exists: z.boolean(),
-    files: z.array(noteFile),
-  }),
+  output: notesListing,
+});
+
+/**
+ * Sends the current listing once on subscribe, then again whenever a note is added, removed or
+ * changed on disk. A note's `mtimeMs` changing is how the panel learns its text changed.
+ */
+export const notesWatchSubscription = defineSubscription({
+  name: "notes.watch",
+  input: z.object({ workspaceId: z.string().min(1) }),
+  event: notesListing,
 });
 
 export const notesInitRpc = defineRpc({

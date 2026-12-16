@@ -109,3 +109,19 @@ export function relativeTime(mtimeMs: number, now = Date.now()): string {
   const days = Math.round(hours / 24);
   return `${days}d ago`;
 }
+
+/**
+ * True when a note holds nothing but its heading and template scaffolding: empty table rows,
+ * table header and separator lines, and empty checkboxes.
+ */
+export function isEmptyNote(text: string): boolean {
+  const lines = text.split("\n").filter((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || HEADING_1.test(trimmed)) return false;
+    if (/^\|?[\s|:-]*\|?$/.test(trimmed)) return false;
+    if (/^[-*+]\s+\[[ xX]\]\s*$/.test(trimmed)) return false;
+    return true;
+  });
+  // A table whose only remaining line is its header row is still empty.
+  return lines.length === 0 || (lines.length === 1 && /^\|.*\|$/.test(lines[0]!.trim()));
+}

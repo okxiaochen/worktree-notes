@@ -3,7 +3,7 @@ Worktree Notes adds a Notes panel to the Explorer with two kinds of notes:
 - **Project notes**, shared by every worktree of a project: links to key documents such as a PRD, tech spec or test report, the project's roadmap and backlog, and anything else that outlives one branch.
 - **Worktree notes**, one set per worktree: the technical plan and todo list for the work on that branch.
 
-The panel opens on an overview. At the top, the current phase of the todo list: how far along it is and the next open tasks, which you can tick off right there. Below it, one row per note, grouped by Project and Worktree, each with a one-line summary such as "8 links" or "11 open · phase 2 of 8". Open a note to read it: long notes fold at each `## ` heading, and a todo list opens at its current phase with each phase's progress. Worktree notes switch when you switch worktrees; project notes stay the same.
+The panel shows every note on one page, grouped by Project and Worktree, each with a one-line summary such as "8 links" or "10 open · phase 2 of 9". Press a note to expand or collapse it in place. A todo list expands to its progress and current phase, with the open tasks first, which you can tick off right there. Other notes fold at each `## ` heading. Notes that stay compact start expanded; long notes without headings and empty notes start collapsed. Worktree notes switch when you switch worktrees; project notes stay the same.
 
 ## How it works
 
@@ -28,7 +28,7 @@ Installing runs `npm ci` once on the daemon host to fetch the CodeMirror editor 
 
 ## Editing and asking
 
-On desktop and web, open a note and switch it to Edit to change it. Edits save as you type. If the note changed on disk while you had unsaved edits, the panel asks whether to reload it or overwrite it.
+On desktop and web, press a note's pencil to edit it. Edits save as you type. If the note changed on disk while you had unsaved edits, the panel asks whether to reload it or overwrite it.
 
 Select text in the editor to ask about it. Ask in chat puts the note's path, the line numbers, the quoted text and your question into the focused agent's message box without sending it. Side chat starts a child agent with the same provider and model, opens it in the Explorer and leaves the main agent undisturbed.
 

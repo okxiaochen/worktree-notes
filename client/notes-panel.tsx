@@ -7,7 +7,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, Loading, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import {
@@ -22,15 +22,17 @@ import {
 } from "../shared/notes";
 import { NoteEditor } from "./note-editor";
 import {
+  type Todo,
   countLinks,
   currentPhase,
+  isEmptyNote,
   outline,
   parseTodo,
   plainInline,
   relativeTime,
   toggleTask,
 } from "./outline";
-import { IconButton, messageOf, noteKey, notesKey, useStyles } from "./panel-ui";
+import { IconButton, TextButton, messageOf, noteKey, notesKey, useStyles } from "./panel-ui";
 
 const SCOPES = ["project", "worktree"] as const satisfies readonly NoteScope[];
 const SCOPE_LABELS: Record<NoteScope, string> = { project: "Project", worktree: "Worktree" };
@@ -38,18 +40,22 @@ const CREATE_LABELS: Record<NoteScope, string> = {
   project: "Create resources and todo",
   worktree: "Create plan and todo",
 };
-/** How many open tasks of the current phase the overview lists. */
-const NOW_TASKS = 3;
 
 const tabStateSchema = z.object({
-  /** The open note; null shows the overview. */
-  note: z.object({ scope: noteScope, name: z.string() }).nullable().optional(),
-  view: z.enum(["preview", "edit"]).optional(),
+  /**
+   * Notes whose expansion the user flipped, as `scope/name`. Listing the flips, not the open
+   * notes, keeps the default (`opensByDefault`) for notes added later.
+   */
+  toggled: z.array(z.string()).optional(),
+  /** The note open in the editor; null shows the overview. */
+  editing: z.object({ scope: noteScope, name: z.string() }).nullable().optional(),
 });
 type TabState = z.infer<typeof tabStateSchema>;
-const defaultTabState: TabState = { note: null, view: "preview" };
+const defaultTabState: TabState = { toggled: [], editing: null };
 
 type NoteFile = NotesListing["files"][number];
+type NoteText = { text: string; mtimeMs: number };
+type OpenEditor = (scope: NoteScope, name: string) => void;
 
 export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspacePanelProps) {
   const [state, setState] = useTabState(tab, tabStateSchema, defaultTabState);
@@ -57,26 +63,23 @@ export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspaceP
   const worktree = useNotesListing(workspaceId, "worktree");
   const listings = { project, worktree };
   const canEdit = layout.platform === "web";
-  const opened = state.note ?? null;
-  const open = opened
-    ? listings[opened.scope].list.data?.files.find((file) => file.name === opened.name)
+  const editing = canEdit ? (state.editing ?? null) : null;
+  const editingFile = editing
+    ? listings[editing.scope].list.data?.files.find((file) => file.name === editing.name)
     : undefined;
+  const toggled = new Set(state.toggled ?? []);
 
-  if (opened && open) {
-    const listing = listings[opened.scope];
+  if (editing && editingFile) {
+    const listing = listings[editing.scope];
     return (
-      <NoteView
+      <EditView
         workspaceId={workspaceId}
-        scope={opened.scope}
-        file={open}
+        scope={editing.scope}
+        file={editingFile}
         directory={listing.list.data!.directory}
         theme={theme}
         tab={tab}
-        view={canEdit ? (state.view ?? "preview") : "preview"}
-        canEdit={canEdit}
-        onView={(view) => setState({ ...state, view })}
-        onBack={() => setState({ ...state, note: null })}
-        onRefresh={listing.refresh}
+        onBack={() => setState({ ...state, editing: null })}
       />
     );
   }
@@ -86,7 +89,14 @@ export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspaceP
       workspaceId={workspaceId}
       theme={theme}
       listings={listings}
-      onOpen={(scope, name) => setState({ note: { scope, name }, view: "preview" })}
+      toggled={toggled}
+      onToggle={(key) => {
+        const next = new Set(toggled);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        setState({ ...state, toggled: [...next] });
+      }}
+      onEdit={canEdit ? (scope, name) => setState({ ...state, editing: { scope, name } }) : null}
     />
   );
 }
@@ -127,36 +137,37 @@ function useNotesListing(workspaceId: string, scope: NoteScope) {
 }
 type Listing = ReturnType<typeof useNotesListing>;
 
-function useNoteText(workspaceId: string, scope: NoteScope, name: string, enabled = true) {
+function useNoteText(workspaceId: string, scope: NoteScope, name: string) {
   const readNote = useRpc(notesReadRpc);
   return useQuery({
     queryKey: noteKey(workspaceId, scope, name),
     queryFn: () => readNote({ workspaceId, scope, name }),
-    enabled,
   });
 }
 
 // ---------------------------------------------------------------------------------------------
-// Overview
+// Overview: every note on one page, each expanding in place
 
 function Overview({
   workspaceId,
   theme,
   listings,
-  onOpen,
+  toggled,
+  onToggle,
+  onEdit,
 }: {
   workspaceId: string;
   theme: PluginTheme;
   listings: Record<NoteScope, Listing>;
-  onOpen: (scope: NoteScope, name: string) => void;
+  toggled: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  onEdit: OpenEditor | null;
 }) {
   const styles = useStyles(theme);
   const refreshAll = () => {
     listings.project.refresh();
     listings.worktree.refresh();
   };
-  const hasTodo = (scope: NoteScope) =>
-    listings[scope].list.data?.files.some((file) => file.name === "todo.md") ?? false;
   return (
     <View style={styles.panel}>
       <View style={styles.header}>
@@ -164,13 +175,6 @@ function Overview({
         <IconButton icon="RefreshCw" label="Refresh" theme={theme} onPress={refreshAll} />
       </View>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <NowCard
-          workspaceId={workspaceId}
-          theme={theme}
-          worktreeTodo={hasTodo("worktree")}
-          projectTodo={hasTodo("project")}
-          onOpen={onOpen}
-        />
         {SCOPES.map((scope) => (
           <NoteGroup
             key={scope}
@@ -178,7 +182,9 @@ function Overview({
             scope={scope}
             listing={listings[scope]}
             theme={theme}
-            onOpen={onOpen}
+            toggled={toggled}
+            onToggle={onToggle}
+            onEdit={onEdit}
           />
         ))}
       </ScrollView>
@@ -186,145 +192,22 @@ function Overview({
   );
 }
 
-/**
- * The current phase of the worktree's todo list, or the project's when the worktree has nothing
- * open: progress, and the next few open tasks, which tick off in place.
- */
-function NowCard({
-  workspaceId,
-  theme,
-  worktreeTodo,
-  projectTodo,
-  onOpen,
-}: {
-  workspaceId: string;
-  theme: PluginTheme;
-  worktreeTodo: boolean;
-  projectTodo: boolean;
-  onOpen: (scope: NoteScope, name: string) => void;
-}) {
-  const styles = useStyles(theme);
-  const worktree = useNoteText(workspaceId, "worktree", "todo.md", worktreeTodo);
-  const project = useNoteText(workspaceId, "project", "todo.md", projectTodo);
-  const { toggle, error } = useToggleTask(workspaceId);
-  const candidates = [
-    { scope: "worktree" as const, note: worktreeTodo ? worktree.data : undefined },
-    { scope: "project" as const, note: projectTodo ? project.data : undefined },
-  ].flatMap(({ scope, note }) => {
-    if (!note) return [];
-    const todo = parseTodo(note.text);
-    return todo.total > 0 ? [{ scope, note, todo, now: currentPhase(todo) }] : [];
-  });
-  const pick = candidates.find((candidate) => candidate.now) ?? candidates[0];
-  if (!pick) return null;
-
-  const { scope, note, todo, now } = pick;
-  const tasks = now?.phase.items.filter((item) => !item.done).slice(0, NOW_TASKS) ?? [];
-  const phaseTitle = now ? plainInline(now.phase.title) || "Todo" : "All done";
-  const meta = [
-    `${SCOPE_LABELS[scope]} todo`,
-    now ? `phase ${now.index + 1} of ${todo.phases.length}` : null,
-    `${todo.done} of ${todo.total} done`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <View style={styles.card}>
-      <View style={styles.now}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open the ${SCOPE_LABELS[scope].toLowerCase()} todo`}
-          onPress={() => onOpen(scope, "todo.md")}
-          style={styles.nowHeader}
-        >
-          <View style={styles.rowText}>
-            <Text style={styles.nowTitle} numberOfLines={2}>
-              {phaseTitle}
-            </Text>
-            <Text style={styles.rowMeta} numberOfLines={1}>
-              {meta}
-            </Text>
-          </View>
-          <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
-        </Pressable>
-        <View style={styles.track}>
-          <View style={[styles.fill, { width: `${Math.round((todo.done / todo.total) * 100)}%` }]} />
-        </View>
-        {tasks.map((task) => (
-          <Pressable
-            key={task.line}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: false }}
-            accessibilityLabel={plainInline(task.text)}
-            onPress={() => void toggle(scope, note, task.line, true)}
-            style={styles.task}
-          >
-            <Icon name="Square" size={16} color={theme.colors.foregroundMuted} />
-            <Text style={styles.taskText}>{plainInline(task.text)}</Text>
-          </Pressable>
-        ))}
-        {error ? <Text style={styles.rowMeta}>{error}</Text> : null}
-      </View>
-    </View>
-  );
-}
-
-/** Ticks a task in a todo note, refusing when the note changed on disk since it was read. */
-function useToggleTask(workspaceId: string) {
-  const writeNote = useRpc(notesWriteRpc);
-  const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
-  const toggle = useCallback(
-    async (
-      scope: NoteScope,
-      note: { text: string; mtimeMs: number },
-      line: number,
-      done: boolean,
-    ) => {
-      const key = noteKey(workspaceId, scope, "todo.md");
-      const next = toggleTask(note.text, line, done);
-      if (next === null) {
-        void queryClient.invalidateQueries({ queryKey: key });
-        return;
-      }
-      // Show the tick at once; the write confirms it or the reread puts it back.
-      queryClient.setQueryData(key, { text: next, mtimeMs: note.mtimeMs });
-      try {
-        const result = await writeNote({
-          workspaceId,
-          scope,
-          name: "todo.md",
-          text: next,
-          expectedMtimeMs: note.mtimeMs,
-        });
-        if (result.status === "saved") {
-          queryClient.setQueryData(key, { text: next, mtimeMs: result.mtimeMs });
-          setError(null);
-        } else {
-          setError("The list changed on disk. Try again.");
-        }
-      } catch (cause) {
-        setError(messageOf(cause));
-      }
-      void queryClient.invalidateQueries({ queryKey: key });
-    },
-    [queryClient, workspaceId, writeNote],
-  );
-  return { toggle, error };
-}
-
 function NoteGroup({
   workspaceId,
   scope,
   listing,
   theme,
-  onOpen,
+  toggled,
+  onToggle,
+  onEdit,
 }: {
   workspaceId: string;
   scope: NoteScope;
   listing: Listing;
   theme: PluginTheme;
-  onOpen: (scope: NoteScope, name: string) => void;
+  toggled: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  onEdit: OpenEditor | null;
 }) {
   const styles = useStyles(theme);
   const { list, init } = listing;
@@ -336,14 +219,16 @@ function NoteGroup({
       {list.status === "success" ? (
         <View style={styles.card}>
           {list.data.files.map((file, index) => (
-            <NoteRow
+            <NoteItem
               key={file.name}
               workspaceId={workspaceId}
               scope={scope}
               file={file}
               first={index === 0}
               theme={theme}
-              onOpen={onOpen}
+              toggled={toggled.has(`${scope}/${file.name}`)}
+              onToggle={() => onToggle(`${scope}/${file.name}`)}
+              onEdit={onEdit}
             />
           ))}
           {list.data.files.length === 0 ? (
@@ -366,73 +251,131 @@ function NoteGroup({
   );
 }
 
-function NoteRow({
+/** A note's row; pressing it shows or hides the note's content right below. */
+function NoteItem({
   workspaceId,
   scope,
   file,
   first,
   theme,
-  onOpen,
+  toggled,
+  onToggle,
+  onEdit,
 }: {
   workspaceId: string;
   scope: NoteScope;
   file: NoteFile;
   first: boolean;
   theme: PluginTheme;
-  onOpen: (scope: NoteScope, name: string) => void;
+  toggled: boolean;
+  onToggle: () => void;
+  onEdit: OpenEditor | null;
 }) {
   const styles = useStyles(theme);
   const note = useNoteText(workspaceId, scope, file.name);
-  const summary = note.data ? summarize(file.name, note.data.text) : null;
+  const text = note.data?.text;
+  const empty = text === undefined ? false : isEmptyNote(text);
+  const summary = text === undefined ? null : summarize(file.name, text, empty);
+  const expanded = text !== undefined && opensByDefault(text, empty, summary?.todo ?? null) !== toggled;
   const title = summary?.title ?? fileLabel(file.name);
   const meta = [summary?.detail, `edited ${relativeTime(file.mtimeMs)}`].filter(Boolean).join(" · ");
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${file.name}`}
-      onPress={() => onOpen(scope, file.name)}
-      style={({ pressed }) => [
-        styles.row,
-        first ? null : styles.rowDivider,
-        pressed ? styles.rowPressed : null,
-      ]}
-    >
-      <Icon name={summary?.icon ?? "FileText"} size={16} color={theme.colors.foregroundMuted} />
-      <View style={styles.rowText}>
-        <Text style={styles.rowTitle} numberOfLines={1}>
-          {title}
-        </Text>
-        <Text style={styles.rowMeta} numberOfLines={1}>
-          {meta}
-        </Text>
+    <View style={first ? null : styles.rowDivider}>
+      <View style={styles.itemHeader}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={`${expanded ? "Collapse" : "Expand"} ${file.name}`}
+          onPress={onToggle}
+          style={({ pressed }) => [styles.itemToggle, pressed ? styles.rowPressed : null]}
+        >
+          <Icon
+            name={expanded ? "ChevronDown" : "ChevronRight"}
+            size={16}
+            color={theme.colors.foregroundMuted}
+          />
+          <View style={styles.rowText}>
+            <Text style={styles.rowTitle} numberOfLines={1}>
+              {title}
+            </Text>
+            <Text style={styles.rowMeta} numberOfLines={1}>
+              {meta}
+            </Text>
+          </View>
+        </Pressable>
+        {onEdit ? (
+          <IconButton
+            icon="Pencil"
+            label={`Edit ${file.name}`}
+            theme={theme}
+            onPress={() => onEdit(scope, file.name)}
+          />
+        ) : null}
       </View>
-      <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
-    </Pressable>
+      {note.status === "error" ? <Text style={styles.error}>{messageOf(note.error)}</Text> : null}
+      {expanded && note.data ? (
+        <View style={styles.itemBody}>
+          {summary?.todo ? (
+            <TodoBody
+              workspaceId={workspaceId}
+              scope={scope}
+              name={file.name}
+              note={note.data}
+              todo={summary.todo}
+              theme={theme}
+            />
+          ) : (
+            <OutlineBody text={note.data.text} theme={theme} />
+          )}
+        </View>
+      ) : null}
+    </View>
   );
 }
 
-/** A row's title, icon and one-line description, read from the note itself. */
-function summarize(name: string, text: string): { title: string; icon: string; detail: string } {
+/** Lines a note without `## ` sections may have and still start expanded. */
+const SHORT_NOTE_LINES = 8;
+
+/**
+ * Open by default when that stays compact: a todo list (only its current phase unfolds), a note
+ * with sections (only their headings show), or a short note. Long single-block notes, like a big
+ * table, start closed.
+ */
+function opensByDefault(text: string, empty: boolean, todo: Todo | null): boolean {
+  if (empty) return false;
+  if (todo) return true;
+  const { intro, sections } = outline(text);
+  if (sections.length > 0) return intro.split("\n").length <= SHORT_NOTE_LINES;
+  return intro.split("\n").length <= SHORT_NOTE_LINES;
+}
+
+/** A row's title and one-line description, read from the note itself. */
+function summarize(
+  name: string,
+  text: string,
+  empty: boolean,
+): { title: string; detail: string; todo: Todo | null } {
   const { title, sections } = outline(text);
-  const todo = parseTodo(text);
   const label = plainInline(title ?? "") || fileLabel(name);
+  if (empty) return { title: label, detail: "Empty", todo: null };
+  const todo = parseTodo(text);
   if (todo.total > 0) {
     const now = currentPhase(todo);
     const open = todo.total - todo.done;
     return {
       title: label,
-      icon: "ListChecks",
       detail: now ? `${open} open · phase ${now.index + 1} of ${todo.phases.length}` : "All done",
+      todo,
     };
   }
   const links = countLinks(text);
   if (links > 0 && links >= sections.length) {
-    return { title: label, icon: "Link", detail: `${links} ${links === 1 ? "link" : "links"}` };
+    return { title: label, detail: `${links} ${links === 1 ? "link" : "links"}`, todo: null };
   }
   return {
     title: label,
-    icon: "FileText",
     detail: sections.length > 0 ? `${sections.length} sections` : "",
+    todo: null,
   };
 }
 
@@ -441,21 +384,228 @@ function fileLabel(name: string): string {
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-// ---------------------------------------------------------------------------------------------
-// One note
+/**
+ * Progress, then each phase folded with its count. The current phase starts open, and its tasks
+ * tick off in place.
+ */
+function TodoBody({
+  workspaceId,
+  scope,
+  name,
+  note,
+  todo,
+  theme,
+}: {
+  workspaceId: string;
+  scope: NoteScope;
+  name: string;
+  note: NoteText;
+  todo: Todo;
+  theme: PluginTheme;
+}) {
+  const styles = useStyles(theme);
+  const now = currentPhase(todo);
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set(now ? [now.index] : []));
+  const [showDone, setShowDone] = useState<ReadonlySet<number>>(() => new Set());
+  const { toggle, error } = useToggleTask(workspaceId, scope, name);
+  const renderTask = (item: Todo["phases"][number]["items"][number]) => (
+    <Pressable
+      key={item.line}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: item.done }}
+      accessibilityLabel={plainInline(item.text)}
+      onPress={() => void toggle(note, item.line, !item.done)}
+      style={styles.task}
+    >
+      <Icon
+        name={item.done ? "SquareCheck" : "Square"}
+        size={16}
+        color={item.done ? theme.colors.statusSuccess : theme.colors.foregroundMuted}
+      />
+      <Text style={[styles.taskText, item.done ? styles.taskDone : null]}>
+        {plainInline(item.text)}
+      </Text>
+    </Pressable>
+  );
+  return (
+    <View style={styles.foldList}>
+      <View style={styles.progressRow}>
+        <View style={[styles.track, { flex: 1 }]}>
+          <View style={[styles.fill, { width: `${Math.round((todo.done / todo.total) * 100)}%` }]} />
+        </View>
+        <Text style={styles.rowMeta}>
+          {todo.done} / {todo.total}
+        </Text>
+      </View>
+      {todo.phases.map((phase, index) => {
+        const expanded = open.has(index);
+        const done = phase.items.filter((item) => item.done).length;
+        return (
+          <View key={`${index}:${phase.title}`}>
+            <FoldHeader
+              title={plainInline(phase.title) || "Tasks"}
+              expanded={expanded}
+              theme={theme}
+              trailing={
+                done === phase.items.length ? (
+                  <Icon name="Check" size={16} color={theme.colors.statusSuccess} />
+                ) : (
+                  <Text style={styles.rowMeta}>
+                    {done} / {phase.items.length}
+                  </Text>
+                )
+              }
+              onPress={() => setOpen(flip(open, index))}
+            />
+            {expanded ? (
+              <View style={styles.foldBody}>
+                {/* Open tasks first; finished ones stay behind a count until asked for. */}
+                {phase.items.filter((item) => !item.done).map(renderTask)}
+                {done > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: showDone.has(index) }}
+                    onPress={() => setShowDone(flip(showDone, index))}
+                    style={styles.task}
+                  >
+                    <Text style={styles.rowMeta}>
+                      {showDone.has(index) ? `Hide ${done} done` : `${done} done`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {showDone.has(index) ? phase.items.filter((item) => item.done).map(renderTask) : null}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+      {error ? <Text style={styles.rowMeta}>{error}</Text> : null}
+    </View>
+  );
+}
 
-function NoteView({
+/** The text before the first `## ` heading, then each section folded under its heading. */
+function OutlineBody({ text, theme }: { text: string; theme: PluginTheme }) {
+  const styles = useStyles(theme);
+  const { intro, sections } = outline(text);
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
+  return (
+    <View style={styles.foldList}>
+      {intro ? <Markdown>{intro}</Markdown> : null}
+      {sections.map((section, index) => {
+        const expanded = open.has(index);
+        return (
+          <View key={`${index}:${section.title}`}>
+            <FoldHeader
+              title={plainInline(section.title)}
+              expanded={expanded}
+              theme={theme}
+              onPress={() => setOpen(flip(open, index))}
+            />
+            {expanded ? (
+              <View style={styles.foldBody}>
+                <Markdown>{section.body || " "}</Markdown>
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function FoldHeader({
+  title,
+  expanded,
+  theme,
+  trailing,
+  onPress,
+}: {
+  title: string;
+  expanded: boolean;
+  theme: PluginTheme;
+  trailing?: ReactNode;
+  onPress: () => void;
+}) {
+  const styles = useStyles(theme);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityLabel={title}
+      onPress={onPress}
+      style={({ pressed }) => [styles.foldHeader, pressed ? styles.rowPressed : null]}
+    >
+      <Icon
+        name={expanded ? "ChevronDown" : "ChevronRight"}
+        size={14}
+        color={theme.colors.foregroundMuted}
+      />
+      <Text style={styles.foldTitle} numberOfLines={2}>
+        {title}
+      </Text>
+      {trailing}
+    </Pressable>
+  );
+}
+
+function flip(set: ReadonlySet<number>, index: number): ReadonlySet<number> {
+  const next = new Set(set);
+  if (next.has(index)) next.delete(index);
+  else next.add(index);
+  return next;
+}
+
+/** Ticks a task, refusing when the note changed on disk since it was read. */
+function useToggleTask(workspaceId: string, scope: NoteScope, name: string) {
+  const writeNote = useRpc(notesWriteRpc);
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const toggle = useCallback(
+    async (note: NoteText, line: number, done: boolean) => {
+      const key = noteKey(workspaceId, scope, name);
+      const next = toggleTask(note.text, line, done);
+      if (next === null) {
+        void queryClient.invalidateQueries({ queryKey: key });
+        return;
+      }
+      // Show the tick at once; the write confirms it or the reread puts it back.
+      queryClient.setQueryData(key, { text: next, mtimeMs: note.mtimeMs });
+      try {
+        const result = await writeNote({
+          workspaceId,
+          scope,
+          name,
+          text: next,
+          expectedMtimeMs: note.mtimeMs,
+        });
+        if (result.status === "saved") {
+          queryClient.setQueryData(key, { text: next, mtimeMs: result.mtimeMs });
+          setError(null);
+        } else {
+          setError("The list changed on disk. Try again.");
+        }
+      } catch (cause) {
+        setError(messageOf(cause));
+      }
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+    [name, queryClient, scope, workspaceId, writeNote],
+  );
+  return { toggle, error };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Editing one note
+
+function EditView({
   workspaceId,
   scope,
   file,
   directory,
   theme,
   tab,
-  view,
-  canEdit,
-  onView,
   onBack,
-  onRefresh,
 }: {
   workspaceId: string;
   scope: NoteScope;
@@ -463,139 +613,28 @@ function NoteView({
   directory: string;
   theme: PluginTheme;
   tab: PluginWorkspacePanelProps["tab"];
-  view: "preview" | "edit";
-  canEdit: boolean;
-  onView: (view: "preview" | "edit") => void;
   onBack: () => void;
-  onRefresh: () => void;
 }) {
   const styles = useStyles(theme);
-  const note = useNoteText(workspaceId, scope, file.name);
-  const title = note.data ? summarize(file.name, note.data.text).title : fileLabel(file.name);
   return (
     <View style={styles.panel}>
       <View style={styles.header}>
         <IconButton icon="ArrowLeft" label="Back to notes" theme={theme} onPress={onBack} />
         <Text style={styles.headerNoteTitle} numberOfLines={1}>
-          {title}
+          {SCOPE_LABELS[scope]} · {file.name}
         </Text>
-        {canEdit ? (
-          <IconButton
-            icon={view === "edit" ? "BookOpen" : "Pencil"}
-            label={view === "edit" ? "Read" : "Edit"}
-            theme={theme}
-            onPress={() => onView(view === "edit" ? "preview" : "edit")}
-          />
-        ) : null}
-        <IconButton icon="RefreshCw" label="Refresh" theme={theme} onPress={onRefresh} />
+        <TextButton label="Done" theme={theme} onPress={onBack} />
       </View>
-      {view === "edit" ? (
-        <NoteEditor
-          key={`${scope}/${file.name}`}
-          workspaceId={workspaceId}
-          scope={scope}
-          name={file.name}
-          diskMtimeMs={file.mtimeMs}
-          notePath={`${directory}/${file.name}`}
-          theme={theme}
-          tab={tab}
-        />
-      ) : (
-        <ScrollView style={styles.scroll}>
-          <Text style={styles.meta}>
-            {SCOPE_LABELS[scope]} · {file.name} · edited {relativeTime(file.mtimeMs)}
-          </Text>
-          {note.status === "pending" ? <Loading /> : null}
-          {note.status === "error" ? <Text style={styles.error}>{messageOf(note.error)}</Text> : null}
-          {note.status === "success" ? (
-            <ReadingView key={`${scope}/${file.name}`} text={note.data.text} theme={theme} />
-          ) : null}
-        </ScrollView>
-      )}
-    </View>
-  );
-}
-
-/**
- * The note split at its `## ` headings into sections that open and close. A todo list opens at its
- * current phase and shows each phase's progress; any other note opens at its first section.
- */
-function ReadingView({ text, theme }: { text: string; theme: PluginTheme }) {
-  const styles = useStyles(theme);
-  const { intro, sections } = outline(text);
-  const todo = parseTodo(text);
-  const progress = new Map(
-    todo.phases.map((phase) => [
-      phase.title,
-      { done: phase.items.filter((item) => item.done).length, total: phase.items.length },
-    ]),
-  );
-  const now = todo.total > 0 ? currentPhase(todo)?.phase.title : undefined;
-  const [open, setOpen] = useState<ReadonlySet<number>>(() => {
-    const index = now === undefined ? 0 : sections.findIndex((section) => section.title === now);
-    return new Set([index === -1 ? 0 : index]);
-  });
-
-  if (sections.length === 0) {
-    return (
-      <View style={[styles.intro, { paddingBottom: 12 }]}>
-        <Markdown>{intro || " "}</Markdown>
-      </View>
-    );
-  }
-  return (
-    <View>
-      {intro ? (
-        <View style={styles.intro}>
-          <Markdown>{intro}</Markdown>
-        </View>
-      ) : null}
-      {sections.map((section, index) => {
-        const expanded = open.has(index);
-        const counts = progress.get(section.title);
-        const complete = counts !== undefined && counts.done === counts.total;
-        return (
-          <View key={`${index}:${section.title}`} style={styles.section}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              accessibilityLabel={plainInline(section.title)}
-              onPress={() =>
-                setOpen((current) => {
-                  const next = new Set(current);
-                  if (next.has(index)) next.delete(index);
-                  else next.add(index);
-                  return next;
-                })
-              }
-              style={({ pressed }) => [styles.sectionHeader, pressed ? styles.rowPressed : null]}
-            >
-              <Icon
-                name={expanded ? "ChevronDown" : "ChevronRight"}
-                size={16}
-                color={theme.colors.foregroundMuted}
-              />
-              <Text style={styles.sectionTitle} numberOfLines={2}>
-                {plainInline(section.title)}
-              </Text>
-              {counts ? (
-                complete ? (
-                  <Icon name="Check" size={16} color={theme.colors.statusSuccess} />
-                ) : (
-                  <Text style={styles.rowMeta}>
-                    {counts.done} / {counts.total}
-                  </Text>
-                )
-              ) : null}
-            </Pressable>
-            {expanded ? (
-              <View style={styles.sectionBody}>
-                <Markdown>{section.body || " "}</Markdown>
-              </View>
-            ) : null}
-          </View>
-        );
-      })}
+      <NoteEditor
+        key={`${scope}/${file.name}`}
+        workspaceId={workspaceId}
+        scope={scope}
+        name={file.name}
+        diskMtimeMs={file.mtimeMs}
+        notePath={`${directory}/${file.name}`}
+        theme={theme}
+        tab={tab}
+      />
     </View>
   );
 }

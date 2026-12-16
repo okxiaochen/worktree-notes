@@ -7,7 +7,7 @@ A [Paseo](https://github.com/getpaseo/paseo) plugin: a Notes panel in the Explor
 Requires Paseo 0.21.3 or later with plugins enabled (`"pluginsEnabled": true` in `$PASEO_HOME/config.json`, then `paseo reload`). Install from Git, or paste the same source into **Settings → Plugins → Plugin source**:
 
 ```bash
-paseo plugin add git:OWNER/worktree-notes
+paseo plugin add git:okxiaochen/worktree-notes
 ```
 
 Or from a local checkout:

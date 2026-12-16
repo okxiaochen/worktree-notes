@@ -44,7 +44,7 @@ export function notesInstructions({ project, worktree }: NotesFolders): string {
 
 The user keeps shared Markdown notes outside Git and reads and edits them in Paseo's Notes panel, so keep them accurate. There are two folders:
 
-- Project notes, \`${project}\`: shared by every worktree of this project. Long-lived material: \`resources.md\` (links to the PRD, tech spec, test reports and other key documents), and documents such as architecture or decisions that outlive one branch.
+- Project notes, \`${project}\`: shared by every worktree of this project. Long-lived material: \`resources.md\` (links to the PRD, tech spec, test reports and other key documents), \`todo.md\` (the project's roadmap and backlog, across branches), and documents such as architecture or decisions that outlive one branch.
 - Worktree notes, \`${worktree}\`: only this worktree. Work for this branch: \`plan.md\` (the current technical plan and the decisions behind it) and \`todo.md\` (the task list, as Markdown checkboxes grouped by phase).
 
 Any other \`.md\` file in either folder is a document the user wants to keep.
@@ -53,7 +53,7 @@ How to use them:
 
 - Before substantial work, read the notes that exist in both folders.
 - When you write a plan, design or other document the user should keep, save it in the folder it belongs to (update \`plan.md\`, or add a new \`.md\` file with a short lowercase name) and give its path in your reply instead of only answering in chat.
-- Keep \`todo.md\` current: tick items you finish, add items you discover.
+- Keep both \`todo.md\` files current as you go, not at the end. Tasks for this branch go in the worktree's; project-wide work goes in the project's. Before you end any turn in which you finished, started or discovered a task, tick what you finished and add what you discovered. Keep each in phases (\`## \` headings) of \`- [ ]\` items; the panel shows the first phase with open items as the current one.
 - Edit in place. Do not delete or rewrite content you did not write unless the user asks.
 - If a folder does not exist and you need it, create it and put a \`.gitignore\` containing \`*\` inside it, so the notes stay out of Git.`;
 }

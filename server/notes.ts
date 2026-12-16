@@ -90,7 +90,7 @@ async function listNotes(directory: string): Promise<NoteFile[]> {
   return notes.sort((a, b) => noteOrder(a.name) - noteOrder(b.name) || a.name.localeCompare(b.name));
 }
 
-const NOTE_ORDER: readonly string[] = [...DEFAULT_NOTES.project, ...DEFAULT_NOTES.worktree];
+const NOTE_ORDER: readonly string[] = ["resources.md", "plan.md", "todo.md"];
 
 /** Default notes first, in their fixed order; everything else after them by name. */
 function noteOrder(name: string): number {

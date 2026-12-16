@@ -13,7 +13,7 @@ export const noteScope = z.enum(["worktree", "project"]);
 export type NoteScope = z.infer<typeof noteScope>;
 
 export const DEFAULT_NOTES = {
-  project: ["resources.md"],
+  project: ["resources.md", "todo.md"],
   worktree: ["plan.md", "todo.md"],
 } as const satisfies Record<NoteScope, readonly string[]>;
 

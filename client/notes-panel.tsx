@@ -5,105 +5,89 @@ import {
   useSubscription,
   useTabState,
 } from "@getpaseo/plugin/client";
-import { Loading, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import {
   type NoteScope,
   type NotesListing,
+  noteScope,
   notesInitRpc,
   notesListRpc,
   notesReadRpc,
   notesWatchSubscription,
   notesWriteRpc,
 } from "../shared/notes";
-import { AskBar } from "./ask-bar";
-import { type NoteEditorHandle, type NoteSelection, mountEditor } from "./web";
+import { NoteEditor } from "./note-editor";
+import {
+  countLinks,
+  currentPhase,
+  outline,
+  parseTodo,
+  plainInline,
+  relativeTime,
+  toggleTask,
+} from "./outline";
+import { IconButton, messageOf, noteKey, notesKey, useStyles } from "./panel-ui";
 
-const SAVE_DELAY_MS = 500;
-
-const SCOPES = ["all", "project", "worktree"] as const;
-type PanelScope = (typeof SCOPES)[number];
-
-const SCOPE_LABELS: Record<PanelScope, string> = {
-  all: "All",
-  project: "Project",
-  worktree: "Worktree",
+const SCOPES = ["project", "worktree"] as const satisfies readonly NoteScope[];
+const SCOPE_LABELS: Record<NoteScope, string> = { project: "Project", worktree: "Worktree" };
+const CREATE_LABELS: Record<NoteScope, string> = {
+  project: "Create resources and todo",
+  worktree: "Create plan and todo",
 };
-
-const EMPTY_COPY: Record<NoteScope, { title: string; detail: string; create: string }> = {
-  project: {
-    title: "No project notes yet",
-    detail:
-      "Project notes live in .paseo/project-notes/ at the project root. Every worktree of this project sees them. They stay out of Git.",
-    create: "Create resources",
-  },
-  worktree: {
-    title: "No notes in this worktree yet",
-    detail: "Worktree notes live in .paseo/notes/ and stay out of Git. Each worktree has its own.",
-    create: "Create plan and todo",
-  },
-};
+/** How many open tasks of the current phase the overview lists. */
+const NOW_TASKS = 3;
 
 const tabStateSchema = z.object({
-  file: z.string().nullable(),
-  view: z.enum(["preview", "edit"]),
-  // Optional: tabs saved before project notes existed have no scope.
-  scope: z.enum(SCOPES).optional(),
+  /** The open note; null shows the overview. */
+  note: z.object({ scope: noteScope, name: z.string() }).nullable().optional(),
+  view: z.enum(["preview", "edit"]).optional(),
 });
 type TabState = z.infer<typeof tabStateSchema>;
-const defaultTabState: TabState = { file: null, view: "preview", scope: "all" };
+const defaultTabState: TabState = { note: null, view: "preview" };
 
-const notesKey = (workspaceId: string, scope: NoteScope) => ["notes", workspaceId, scope] as const;
-const noteKey = (workspaceId: string, scope: NoteScope, name: string) =>
-  ["notes", workspaceId, scope, "file", name] as const;
+type NoteFile = NotesListing["files"][number];
 
 export function NotesPanel({ workspaceId, theme, layout, tab }: PluginWorkspacePanelProps) {
   const [state, setState] = useTabState(tab, tabStateSchema, defaultTabState);
-  const styles = useStyles(theme);
-  const scope = state.scope ?? "all";
+  const project = useNotesListing(workspaceId, "project");
+  const worktree = useNotesListing(workspaceId, "worktree");
+  const listings = { project, worktree };
   const canEdit = layout.platform === "web";
+  const opened = state.note ?? null;
+  const open = opened
+    ? listings[opened.scope].list.data?.files.find((file) => file.name === opened.name)
+    : undefined;
+
+  if (opened && open) {
+    const listing = listings[opened.scope];
+    return (
+      <NoteView
+        workspaceId={workspaceId}
+        scope={opened.scope}
+        file={open}
+        directory={listing.list.data!.directory}
+        theme={theme}
+        tab={tab}
+        view={canEdit ? (state.view ?? "preview") : "preview"}
+        canEdit={canEdit}
+        onView={(view) => setState({ ...state, view })}
+        onBack={() => setState({ ...state, note: null })}
+        onRefresh={listing.refresh}
+      />
+    );
+  }
 
   return (
-    <View style={styles.panel}>
-      <View style={styles.scopeBar} accessibilityRole="tablist">
-        {SCOPES.map((option) => (
-          <Pressable
-            key={option}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: option === scope }}
-            onPress={() => setState({ ...state, scope: option })}
-            style={[styles.chip, option === scope ? styles.chipActive : null]}
-          >
-            <Text style={option === scope ? styles.chipTextActive : styles.chipText}>
-              {SCOPE_LABELS[option]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      {scope === "all" ? (
-        <AllNotes
-          workspaceId={workspaceId}
-          theme={theme}
-          onOpen={(noteScope, name) =>
-            setState({ scope: noteScope, file: name, view: canEdit ? "edit" : "preview" })
-          }
-        />
-      ) : (
-        <ScopeNotes
-          key={scope}
-          workspaceId={workspaceId}
-          scope={scope}
-          theme={theme}
-          tab={tab}
-          canEdit={canEdit}
-          state={state}
-          setState={setState}
-        />
-      )}
-    </View>
+    <Overview
+      workspaceId={workspaceId}
+      theme={theme}
+      listings={listings}
+      onOpen={(scope, name) => setState({ note: { scope, name }, view: "preview" })}
+    />
   );
 }
 
@@ -134,459 +118,484 @@ function useNotesListing(workspaceId: string, scope: NoteScope) {
       }
     }
   });
+  // The listing key is a prefix of every note key in this scope, so this rereads the texts too.
   const refresh = useCallback(
     () => void queryClient.invalidateQueries({ queryKey: notesKey(workspaceId, scope) }),
     [queryClient, scope, workspaceId],
   );
   return { list, init, refresh };
 }
+type Listing = ReturnType<typeof useNotesListing>;
 
-/** Every note of both scopes on one read-only page. A note's heading opens it on its own. */
-function AllNotes({
-  workspaceId,
-  theme,
-  onOpen,
-}: {
-  workspaceId: string;
-  theme: PluginTheme;
-  onOpen: (scope: NoteScope, name: string) => void;
-}) {
-  const styles = useStyles(theme);
-  return (
-    <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-      {(["project", "worktree"] as const).map((scope) => (
-        <ScopeSection key={scope} workspaceId={workspaceId} scope={scope} theme={theme} onOpen={onOpen} />
-      ))}
-    </ScrollView>
-  );
+function useNoteText(workspaceId: string, scope: NoteScope, name: string, enabled = true) {
+  const readNote = useRpc(notesReadRpc);
+  return useQuery({
+    queryKey: noteKey(workspaceId, scope, name),
+    queryFn: () => readNote({ workspaceId, scope, name }),
+    enabled,
+  });
 }
 
-function ScopeSection({
+// ---------------------------------------------------------------------------------------------
+// Overview
+
+function Overview({
   workspaceId,
-  scope,
   theme,
+  listings,
   onOpen,
 }: {
   workspaceId: string;
-  scope: NoteScope;
   theme: PluginTheme;
+  listings: Record<NoteScope, Listing>;
   onOpen: (scope: NoteScope, name: string) => void;
 }) {
   const styles = useStyles(theme);
-  const { list, init } = useNotesListing(workspaceId, scope);
+  const refreshAll = () => {
+    listings.project.refresh();
+    listings.worktree.refresh();
+  };
+  const hasTodo = (scope: NoteScope) =>
+    listings[scope].list.data?.files.some((file) => file.name === "todo.md") ?? false;
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{SCOPE_LABELS[scope]} notes</Text>
-      {list.status === "pending" ? <Loading /> : null}
-      {list.status === "error" ? <Text style={styles.error}>{messageOf(list.error)}</Text> : null}
-      {list.status === "success" && list.data.files.length === 0 ? (
-        <View style={styles.sectionEmpty}>
-          <Text style={styles.muted}>{EMPTY_COPY[scope].title}</Text>
-          <TextButton
-            label={init.isPending ? "Creating…" : EMPTY_COPY[scope].create}
+    <View style={styles.panel}>
+      <View style={styles.header}>
+        <Text style={[styles.headerTitle, { paddingLeft: 4 }]}>Notes</Text>
+        <IconButton icon="RefreshCw" label="Refresh" theme={theme} onPress={refreshAll} />
+      </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+        <NowCard
+          workspaceId={workspaceId}
+          theme={theme}
+          worktreeTodo={hasTodo("worktree")}
+          projectTodo={hasTodo("project")}
+          onOpen={onOpen}
+        />
+        {SCOPES.map((scope) => (
+          <NoteGroup
+            key={scope}
+            workspaceId={workspaceId}
+            scope={scope}
+            listing={listings[scope]}
             theme={theme}
-            onPress={() => init.mutate()}
+            onOpen={onOpen}
           />
-        </View>
-      ) : null}
-      {list.status === "success"
-        ? list.data.files.map((file) => (
-            <View key={file.name} style={styles.allNote}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${file.name}`}
-                onPress={() => onOpen(scope, file.name)}
-                style={styles.allNoteHeader}
-              >
-                <Text style={styles.allNoteName}>{file.name}</Text>
-                <Text style={styles.buttonText}>Open</Text>
-              </Pressable>
-              <NoteText workspaceId={workspaceId} scope={scope} name={file.name} theme={theme} />
-            </View>
-          ))
-        : null}
+        ))}
+      </ScrollView>
     </View>
   );
 }
 
-function NoteText({ workspaceId, scope, name, theme }: NoteProps) {
-  const readNote = useRpc(notesReadRpc);
+/**
+ * The current phase of the worktree's todo list, or the project's when the worktree has nothing
+ * open: progress, and the next few open tasks, which tick off in place.
+ */
+function NowCard({
+  workspaceId,
+  theme,
+  worktreeTodo,
+  projectTodo,
+  onOpen,
+}: {
+  workspaceId: string;
+  theme: PluginTheme;
+  worktreeTodo: boolean;
+  projectTodo: boolean;
+  onOpen: (scope: NoteScope, name: string) => void;
+}) {
   const styles = useStyles(theme);
-  const note = useQuery({
-    queryKey: noteKey(workspaceId, scope, name),
-    queryFn: () => readNote({ workspaceId, scope, name }),
+  const worktree = useNoteText(workspaceId, "worktree", "todo.md", worktreeTodo);
+  const project = useNoteText(workspaceId, "project", "todo.md", projectTodo);
+  const { toggle, error } = useToggleTask(workspaceId);
+  const candidates = [
+    { scope: "worktree" as const, note: worktreeTodo ? worktree.data : undefined },
+    { scope: "project" as const, note: projectTodo ? project.data : undefined },
+  ].flatMap(({ scope, note }) => {
+    if (!note) return [];
+    const todo = parseTodo(note.text);
+    return todo.total > 0 ? [{ scope, note, todo, now: currentPhase(todo) }] : [];
   });
-  if (note.status === "pending") return <Loading />;
-  if (note.status === "error") return <Text style={styles.error}>{messageOf(note.error)}</Text>;
-  return <Markdown>{note.data.text}</Markdown>;
+  const pick = candidates.find((candidate) => candidate.now) ?? candidates[0];
+  if (!pick) return null;
+
+  const { scope, note, todo, now } = pick;
+  const tasks = now?.phase.items.filter((item) => !item.done).slice(0, NOW_TASKS) ?? [];
+  const phaseTitle = now ? plainInline(now.phase.title) || "Todo" : "All done";
+  const meta = [
+    `${SCOPE_LABELS[scope]} todo`,
+    now ? `phase ${now.index + 1} of ${todo.phases.length}` : null,
+    `${todo.done} of ${todo.total} done`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <View style={styles.card}>
+      <View style={styles.now}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Open the ${SCOPE_LABELS[scope].toLowerCase()} todo`}
+          onPress={() => onOpen(scope, "todo.md")}
+          style={styles.nowHeader}
+        >
+          <View style={styles.rowText}>
+            <Text style={styles.nowTitle} numberOfLines={2}>
+              {phaseTitle}
+            </Text>
+            <Text style={styles.rowMeta} numberOfLines={1}>
+              {meta}
+            </Text>
+          </View>
+          <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
+        </Pressable>
+        <View style={styles.track}>
+          <View style={[styles.fill, { width: `${Math.round((todo.done / todo.total) * 100)}%` }]} />
+        </View>
+        {tasks.map((task) => (
+          <Pressable
+            key={task.line}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: false }}
+            accessibilityLabel={plainInline(task.text)}
+            onPress={() => void toggle(scope, note, task.line, true)}
+            style={styles.task}
+          >
+            <Icon name="Square" size={16} color={theme.colors.foregroundMuted} />
+            <Text style={styles.taskText}>{plainInline(task.text)}</Text>
+          </Pressable>
+        ))}
+        {error ? <Text style={styles.rowMeta}>{error}</Text> : null}
+      </View>
+    </View>
+  );
 }
 
-function ScopeNotes({
+/** Ticks a task in a todo note, refusing when the note changed on disk since it was read. */
+function useToggleTask(workspaceId: string) {
+  const writeNote = useRpc(notesWriteRpc);
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const toggle = useCallback(
+    async (
+      scope: NoteScope,
+      note: { text: string; mtimeMs: number },
+      line: number,
+      done: boolean,
+    ) => {
+      const key = noteKey(workspaceId, scope, "todo.md");
+      const next = toggleTask(note.text, line, done);
+      if (next === null) {
+        void queryClient.invalidateQueries({ queryKey: key });
+        return;
+      }
+      // Show the tick at once; the write confirms it or the reread puts it back.
+      queryClient.setQueryData(key, { text: next, mtimeMs: note.mtimeMs });
+      try {
+        const result = await writeNote({
+          workspaceId,
+          scope,
+          name: "todo.md",
+          text: next,
+          expectedMtimeMs: note.mtimeMs,
+        });
+        if (result.status === "saved") {
+          queryClient.setQueryData(key, { text: next, mtimeMs: result.mtimeMs });
+          setError(null);
+        } else {
+          setError("The list changed on disk. Try again.");
+        }
+      } catch (cause) {
+        setError(messageOf(cause));
+      }
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+    [queryClient, workspaceId, writeNote],
+  );
+  return { toggle, error };
+}
+
+function NoteGroup({
   workspaceId,
   scope,
+  listing,
   theme,
-  tab,
-  canEdit,
-  state,
-  setState,
+  onOpen,
 }: {
   workspaceId: string;
   scope: NoteScope;
+  listing: Listing;
   theme: PluginTheme;
-  tab: PluginWorkspacePanelProps["tab"];
-  canEdit: boolean;
-  state: TabState;
-  setState: (next: TabState) => void;
+  onOpen: (scope: NoteScope, name: string) => void;
 }) {
   const styles = useStyles(theme);
-  const { list, init, refresh } = useNotesListing(workspaceId, scope);
-
-  if (list.status === "pending") return <Loading />;
-  if (list.status === "error") {
-    return (
-      <View style={styles.panel}>
-        <Text style={styles.error}>{messageOf(list.error)}</Text>
-        <TextButton label="Retry" theme={theme} onPress={refresh} />
-      </View>
-    );
-  }
-
-  const files = list.data.files;
-  if (files.length === 0) {
-    return (
-      <View style={[styles.panel, styles.empty]}>
-        <Text style={styles.title}>{EMPTY_COPY[scope].title}</Text>
-        <Text style={styles.muted}>{EMPTY_COPY[scope].detail}</Text>
-        <TextButton
-          label={init.isPending ? "Creating…" : EMPTY_COPY[scope].create}
-          theme={theme}
-          primary
-          onPress={() => init.mutate()}
-        />
-        {init.error ? <Text style={styles.error}>{messageOf(init.error)}</Text> : null}
-      </View>
-    );
-  }
-
-  const selected = files.some((file) => file.name === state.file) ? state.file! : files[0]!.name;
-  const diskMtimeMs = files.find((file) => file.name === selected)?.mtimeMs;
-  const view = canEdit ? state.view : "preview";
-
+  const { list, init } = listing;
   return (
-    <View style={styles.panel}>
-      <View style={styles.toolbar}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.files}>
-          {files.map((file) => (
-            <Pressable
+    <View style={styles.group}>
+      <Text style={styles.groupLabel}>{SCOPE_LABELS[scope]}</Text>
+      {list.status === "pending" ? <Loading /> : null}
+      {list.status === "error" ? <Text style={styles.error}>{messageOf(list.error)}</Text> : null}
+      {list.status === "success" ? (
+        <View style={styles.card}>
+          {list.data.files.map((file, index) => (
+            <NoteRow
               key={file.name}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: file.name === selected }}
-              onPress={() => setState({ ...state, file: file.name })}
-              style={[styles.chip, file.name === selected ? styles.chipActive : null]}
+              workspaceId={workspaceId}
+              scope={scope}
+              file={file}
+              first={index === 0}
+              theme={theme}
+              onOpen={onOpen}
+            />
+          ))}
+          {list.data.files.length === 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={CREATE_LABELS[scope]}
+              onPress={() => init.mutate()}
+              style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : null]}
             >
-              <Text style={file.name === selected ? styles.chipTextActive : styles.chipText}>
-                {file.name.replace(/\.md$/, "")}
+              <Icon name="Plus" size={16} color={theme.colors.foregroundMuted} />
+              <Text style={styles.addRowText}>
+                {init.isPending ? "Creating…" : CREATE_LABELS[scope]}
               </Text>
             </Pressable>
-          ))}
-        </ScrollView>
+          ) : null}
+        </View>
+      ) : null}
+      {init.error ? <Text style={styles.error}>{messageOf(init.error)}</Text> : null}
+    </View>
+  );
+}
+
+function NoteRow({
+  workspaceId,
+  scope,
+  file,
+  first,
+  theme,
+  onOpen,
+}: {
+  workspaceId: string;
+  scope: NoteScope;
+  file: NoteFile;
+  first: boolean;
+  theme: PluginTheme;
+  onOpen: (scope: NoteScope, name: string) => void;
+}) {
+  const styles = useStyles(theme);
+  const note = useNoteText(workspaceId, scope, file.name);
+  const summary = note.data ? summarize(file.name, note.data.text) : null;
+  const title = summary?.title ?? fileLabel(file.name);
+  const meta = [summary?.detail, `edited ${relativeTime(file.mtimeMs)}`].filter(Boolean).join(" · ");
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${file.name}`}
+      onPress={() => onOpen(scope, file.name)}
+      style={({ pressed }) => [
+        styles.row,
+        first ? null : styles.rowDivider,
+        pressed ? styles.rowPressed : null,
+      ]}
+    >
+      <Icon name={summary?.icon ?? "FileText"} size={16} color={theme.colors.foregroundMuted} />
+      <View style={styles.rowText}>
+        <Text style={styles.rowTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        <Text style={styles.rowMeta} numberOfLines={1}>
+          {meta}
+        </Text>
+      </View>
+      <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
+/** A row's title, icon and one-line description, read from the note itself. */
+function summarize(name: string, text: string): { title: string; icon: string; detail: string } {
+  const { title, sections } = outline(text);
+  const todo = parseTodo(text);
+  const label = plainInline(title ?? "") || fileLabel(name);
+  if (todo.total > 0) {
+    const now = currentPhase(todo);
+    const open = todo.total - todo.done;
+    return {
+      title: label,
+      icon: "ListChecks",
+      detail: now ? `${open} open · phase ${now.index + 1} of ${todo.phases.length}` : "All done",
+    };
+  }
+  const links = countLinks(text);
+  if (links > 0 && links >= sections.length) {
+    return { title: label, icon: "Link", detail: `${links} ${links === 1 ? "link" : "links"}` };
+  }
+  return {
+    title: label,
+    icon: "FileText",
+    detail: sections.length > 0 ? `${sections.length} sections` : "",
+  };
+}
+
+function fileLabel(name: string): string {
+  const base = name.replace(/\.md$/, "");
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// One note
+
+function NoteView({
+  workspaceId,
+  scope,
+  file,
+  directory,
+  theme,
+  tab,
+  view,
+  canEdit,
+  onView,
+  onBack,
+  onRefresh,
+}: {
+  workspaceId: string;
+  scope: NoteScope;
+  file: NoteFile;
+  directory: string;
+  theme: PluginTheme;
+  tab: PluginWorkspacePanelProps["tab"];
+  view: "preview" | "edit";
+  canEdit: boolean;
+  onView: (view: "preview" | "edit") => void;
+  onBack: () => void;
+  onRefresh: () => void;
+}) {
+  const styles = useStyles(theme);
+  const note = useNoteText(workspaceId, scope, file.name);
+  const title = note.data ? summarize(file.name, note.data.text).title : fileLabel(file.name);
+  return (
+    <View style={styles.panel}>
+      <View style={styles.header}>
+        <IconButton icon="ArrowLeft" label="Back to notes" theme={theme} onPress={onBack} />
+        <Text style={styles.headerNoteTitle} numberOfLines={1}>
+          {title}
+        </Text>
         {canEdit ? (
-          <TextButton
-            label={view === "edit" ? "Preview" : "Edit"}
+          <IconButton
+            icon={view === "edit" ? "BookOpen" : "Pencil"}
+            label={view === "edit" ? "Read" : "Edit"}
             theme={theme}
-            onPress={() => setState({ ...state, view: view === "edit" ? "preview" : "edit" })}
+            onPress={() => onView(view === "edit" ? "preview" : "edit")}
           />
         ) : null}
-        <TextButton label="Refresh" theme={theme} onPress={refresh} />
+        <IconButton icon="RefreshCw" label="Refresh" theme={theme} onPress={onRefresh} />
       </View>
       {view === "edit" ? (
         <NoteEditor
-          key={selected}
+          key={`${scope}/${file.name}`}
           workspaceId={workspaceId}
           scope={scope}
-          name={selected}
-          diskMtimeMs={diskMtimeMs}
-          notePath={`${list.data.directory}/${selected}`}
+          name={file.name}
+          diskMtimeMs={file.mtimeMs}
+          notePath={`${directory}/${file.name}`}
           theme={theme}
           tab={tab}
         />
       ) : (
-        <NotePreview
-          key={selected}
-          workspaceId={workspaceId}
-          scope={scope}
-          name={selected}
-          theme={theme}
-        />
+        <ScrollView style={styles.scroll}>
+          <Text style={styles.meta}>
+            {SCOPE_LABELS[scope]} · {file.name} · edited {relativeTime(file.mtimeMs)}
+          </Text>
+          {note.status === "pending" ? <Loading /> : null}
+          {note.status === "error" ? <Text style={styles.error}>{messageOf(note.error)}</Text> : null}
+          {note.status === "success" ? (
+            <ReadingView key={`${scope}/${file.name}`} text={note.data.text} theme={theme} />
+          ) : null}
+        </ScrollView>
       )}
     </View>
   );
 }
 
-function NotePreview(props: NoteProps) {
-  const styles = useStyles(props.theme);
-  return (
-    <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-      <NoteText {...props} />
-    </ScrollView>
-  );
-}
-
-type EditorStatus = "loading" | "ready" | "conflict";
-
 /**
- * Reads the note and saves 500 ms after the last keystroke. When the note changes on disk, a clean
- * editor reloads it; an editor with unsaved edits asks first: Reload or Overwrite.
+ * The note split at its `## ` headings into sections that open and close. A todo list opens at its
+ * current phase and shows each phase's progress; any other note opens at its first section.
  */
-function NoteEditor({
-  workspaceId,
-  scope,
-  name,
-  diskMtimeMs,
-  notePath,
-  theme,
-  tab,
-}: NoteProps &
-  Pick<PluginWorkspacePanelProps, "tab"> & { diskMtimeMs: number | undefined; notePath: string }) {
-  const readNote = useRpc(notesReadRpc);
-  const writeNote = useRpc(notesWriteRpc);
-  const queryClient = useQueryClient();
-  const { setModified } = tab;
+function ReadingView({ text, theme }: { text: string; theme: PluginTheme }) {
   const styles = useStyles(theme);
-  const parent = useRef<View>(null);
-  const editor = useRef<NoteEditorHandle | null>(null);
-  const text = useRef("");
-  const mtime = useRef<number | undefined>(undefined);
-  const unsaved = useRef<string | null>(null);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const saving = useRef(false);
-  const [status, setStatus] = useState<EditorStatus>("loading");
-  const [error, setError] = useState<string | null>(null);
-  const [selection, setSelection] = useState<NoteSelection | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const note = await readNote({ workspaceId, scope, name });
-      text.current = note.text;
-      mtime.current = note.mtimeMs;
-    } catch (cause) {
-      setError(messageOf(cause));
-      return;
-    }
-    unsaved.current = null;
-    setModified(false);
-    editor.current?.setText(text.current);
-    setError(null);
-    setStatus("ready");
-  }, [name, readNote, scope, setModified, workspaceId]);
-
-  const save = useCallback(
-    async (force: boolean) => {
-      const next = unsaved.current;
-      if (next === null) return;
-      saving.current = true;
-      try {
-        const result = await writeNote({
-          workspaceId,
-          scope,
-          name,
-          text: next,
-          expectedMtimeMs: force ? undefined : mtime.current,
-        });
-        if (result.status === "conflict") {
-          setStatus("conflict");
-          return;
-        }
-        mtime.current = result.mtimeMs;
-      } catch (cause) {
-        setError(messageOf(cause));
-        return;
-      } finally {
-        saving.current = false;
-      }
-      if (unsaved.current === next) {
-        unsaved.current = null;
-        setModified(false);
-      }
-      void queryClient.invalidateQueries({ queryKey: noteKey(workspaceId, scope, name) });
-      setError(null);
-      setStatus("ready");
-    },
-    [name, queryClient, scope, setModified, workspaceId, writeNote],
+  const { intro, sections } = outline(text);
+  const todo = parseTodo(text);
+  const progress = new Map(
+    todo.phases.map((phase) => [
+      phase.title,
+      { done: phase.items.filter((item) => item.done).length, total: phase.items.length },
+    ]),
   );
+  const now = todo.total > 0 ? currentPhase(todo)?.phase.title : undefined;
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => {
+    const index = now === undefined ? 0 : sections.findIndex((section) => section.title === now);
+    return new Set([index === -1 ? 0 : index]);
+  });
 
-  useLayoutEffect(() => {
-    editor.current = mountEditor(parent.current, text.current, theme, (next) => {
-      text.current = next;
-      unsaved.current = next;
-      setModified(true);
-      clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => void save(false), SAVE_DELAY_MS);
-    }, setSelection);
-    return () => {
-      editor.current?.destroy();
-      editor.current = null;
-    };
-  }, [save, setModified, theme]);
-
-  useEffect(() => {
-    void load();
-    return () => {
-      clearTimeout(saveTimer.current);
-      // Leaving the editor (another note, Preview) keeps the edit, unless the note changed on disk.
-      if (unsaved.current !== null) {
-        void writeNote({
-          workspaceId,
-          scope,
-          name,
-          text: unsaved.current,
-          expectedMtimeMs: mtime.current,
-        })
-          .then((result) => {
-            if (result.status === "conflict") {
-              console.warn(`${name} changed on disk; unsaved edits were not written`);
-            }
-            void queryClient.invalidateQueries({ queryKey: noteKey(workspaceId, scope, name) });
-          })
-          .catch((cause) => console.warn(`Unsaved edits to ${name} were not written: ${messageOf(cause)}`));
-      }
-    };
-  }, [load, name, queryClient, scope, workspaceId, writeNote]);
-
-  // Someone else wrote the note. Our own save is told apart by the mtime it returned.
-  useEffect(() => {
-    if (status === "loading" || saving.current) return;
-    if (diskMtimeMs === undefined || diskMtimeMs === mtime.current) return;
-    if (unsaved.current === null) void load();
-    else setStatus("conflict");
-  }, [diskMtimeMs, load, status]);
-
+  if (sections.length === 0) {
+    return (
+      <View style={[styles.intro, { paddingBottom: 12 }]}>
+        <Markdown>{intro || " "}</Markdown>
+      </View>
+    );
+  }
   return (
-    <View style={styles.body}>
-      {status === "conflict" ? (
-        <View style={styles.banner}>
-          <Text style={styles.bannerText}>This note changed on disk.</Text>
-          <TextButton label="Reload" theme={theme} onPress={() => void load()} />
-          <TextButton label="Overwrite" theme={theme} onPress={() => void save(true)} />
+    <View>
+      {intro ? (
+        <View style={styles.intro}>
+          <Markdown>{intro}</Markdown>
         </View>
       ) : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <View ref={parent} style={styles.editor} />
-      {status === "loading" && !error ? <Loading /> : null}
-      {selection ? (
-        <AskBar workspaceId={workspaceId} notePath={notePath} selection={selection} theme={theme} />
-      ) : null}
+      {sections.map((section, index) => {
+        const expanded = open.has(index);
+        const counts = progress.get(section.title);
+        const complete = counts !== undefined && counts.done === counts.total;
+        return (
+          <View key={`${index}:${section.title}`} style={styles.section}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              accessibilityLabel={plainInline(section.title)}
+              onPress={() =>
+                setOpen((current) => {
+                  const next = new Set(current);
+                  if (next.has(index)) next.delete(index);
+                  else next.add(index);
+                  return next;
+                })
+              }
+              style={({ pressed }) => [styles.sectionHeader, pressed ? styles.rowPressed : null]}
+            >
+              <Icon
+                name={expanded ? "ChevronDown" : "ChevronRight"}
+                size={16}
+                color={theme.colors.foregroundMuted}
+              />
+              <Text style={styles.sectionTitle} numberOfLines={2}>
+                {plainInline(section.title)}
+              </Text>
+              {counts ? (
+                complete ? (
+                  <Icon name="Check" size={16} color={theme.colors.statusSuccess} />
+                ) : (
+                  <Text style={styles.rowMeta}>
+                    {counts.done} / {counts.total}
+                  </Text>
+                )
+              ) : null}
+            </Pressable>
+            {expanded ? (
+              <View style={styles.sectionBody}>
+                <Markdown>{section.body || " "}</Markdown>
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
     </View>
   );
-}
-
-type NoteProps = { workspaceId: string; scope: NoteScope; name: string; theme: PluginTheme };
-
-function TextButton({
-  label,
-  theme,
-  primary,
-  onPress,
-}: {
-  label: string;
-  theme: PluginTheme;
-  primary?: boolean;
-  onPress: () => void;
-}) {
-  const styles = useStyles(theme);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={primary ? styles.primaryButton : styles.button}
-    >
-      <Text style={primary ? styles.primaryButtonText : styles.buttonText}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function useStyles(theme: PluginTheme) {
-  return useMemo(() => {
-    const { colors } = theme;
-    return {
-      panel: { flex: 1, minHeight: 0, backgroundColor: colors.surface0 },
-      empty: { padding: 16, gap: 12 },
-      title: { color: colors.foreground, fontWeight: "600" as const },
-      muted: { color: colors.foregroundMuted },
-      error: { color: colors.statusDanger, padding: 12 },
-      toolbar: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 6,
-        borderBottomWidth: 1,
-        borderBottomColor: colors.border,
-      },
-      files: { flex: 1 },
-      scopeBar: {
-        flexDirection: "row" as const,
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingTop: 6,
-        paddingBottom: 2,
-      },
-      section: { gap: 8, marginBottom: 20 },
-      sectionTitle: {
-        color: colors.foregroundMuted,
-        fontSize: 12,
-        fontWeight: "600" as const,
-        textTransform: "uppercase" as const,
-      },
-      sectionEmpty: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
-      allNote: {
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 8,
-        paddingHorizontal: 12,
-        paddingBottom: 8,
-      },
-      allNoteHeader: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        justifyContent: "space-between" as const,
-        paddingVertical: 8,
-        borderBottomWidth: 1,
-        borderBottomColor: colors.border,
-        marginBottom: 4,
-      },
-      allNoteName: { color: colors.foreground, fontWeight: "600" as const },
-      chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, marginRight: 4 },
-      chipActive: { backgroundColor: colors.surface2 },
-      chipText: { color: colors.foregroundMuted },
-      chipTextActive: { color: colors.foreground },
-      body: { flex: 1, minHeight: 0 },
-      bodyContent: { padding: 12 },
-      editor: { flex: 1, minHeight: 0 },
-      banner: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 8,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        backgroundColor: colors.surface1,
-      },
-      bannerText: { flex: 1, color: colors.foreground },
-      button: { paddingHorizontal: 8, paddingVertical: 4 },
-      buttonText: { color: colors.accent },
-      primaryButton: {
-        alignSelf: "flex-start" as const,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 6,
-        backgroundColor: colors.accent,
-      },
-      primaryButtonText: { color: colors.accentForeground },
-    };
-  }, [theme]);
-}
-
-function messageOf(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
 }

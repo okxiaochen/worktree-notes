@@ -5,6 +5,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import {
   DEFAULT_NOTES,
   NOTE_NAME_PATTERN,
+  type NoteScope,
   type NotesListing,
   type notesInitRpc,
   type notesListRpc,
@@ -12,7 +13,9 @@ import {
   type notesWriteRpc,
 } from "../shared/notes";
 
-const DEFAULT_CONTENT: Record<(typeof DEFAULT_NOTES)[number], string> = {
+type DefaultNote = (typeof DEFAULT_NOTES)[NoteScope][number];
+
+const DEFAULT_CONTENT: Record<DefaultNote, string> = {
   "resources.md": "# Resources\n\n| Resource | Notes |\n| --- | --- |\n|  |  |\n",
   "plan.md": "# Plan\n\n",
   "todo.md": "# Todo\n\n- [ ] \n",
@@ -23,14 +26,36 @@ const NOTES_GITIGNORE = "*\n";
 
 type NoteFile = { name: string; mtimeMs: number };
 
-/** Resolves the notes folder from the daemon's own record of the workspace, never a client path. */
-export async function notesDirectory(
+export type NotesFolders = Record<NoteScope, string>;
+
+/** The two notes folders under a worktree and its project root. */
+export function notesFolders(worktreeDirectory: string, projectRoot: string): NotesFolders {
+  return {
+    worktree: path.join(worktreeDirectory, ".paseo", "notes"),
+    project: path.join(projectRoot, ".paseo", "project-notes"),
+  };
+}
+
+/** Resolves both folders from the daemon's own record of the workspace, never a client path. */
+export async function workspaceNotesFolders(
   workspaceId: string,
   { paseo }: Pick<PluginHandlerContext, "paseo">,
-): Promise<string> {
+): Promise<NotesFolders> {
   const workspace = await paseo.workspaces.ref(workspaceId).refresh();
   if (!workspace?.workspaceDirectory) throw new Error(`Workspace ${workspaceId} has no directory`);
-  return path.join(workspace.workspaceDirectory, ".paseo", "notes");
+  // A project without a recorded root (a plain directory) is its own root.
+  return notesFolders(
+    workspace.workspaceDirectory,
+    workspace.projectRootPath || workspace.workspaceDirectory,
+  );
+}
+
+export async function notesDirectory(
+  workspaceId: string,
+  scope: NoteScope,
+  context: Pick<PluginHandlerContext, "paseo">,
+): Promise<string> {
+  return (await workspaceNotesFolders(workspaceId, context))[scope];
 }
 
 function notePath(directory: string, name: string): string {
@@ -65,10 +90,12 @@ async function listNotes(directory: string): Promise<NoteFile[]> {
   return notes.sort((a, b) => noteOrder(a.name) - noteOrder(b.name) || a.name.localeCompare(b.name));
 }
 
+const NOTE_ORDER: readonly string[] = [...DEFAULT_NOTES.project, ...DEFAULT_NOTES.worktree];
+
 /** Default notes first, in their fixed order; everything else after them by name. */
 function noteOrder(name: string): number {
-  const index = (DEFAULT_NOTES as readonly string[]).indexOf(name);
-  return index === -1 ? DEFAULT_NOTES.length : index;
+  const index = NOTE_ORDER.indexOf(name);
+  return index === -1 ? NOTE_ORDER.length : index;
 }
 
 function isMissing(cause: unknown): boolean {
@@ -93,23 +120,23 @@ export async function readListing(directory: string): Promise<NotesListing> {
 }
 
 export async function listNotesHandler(
-  { workspaceId }: RpcInput<typeof notesListRpc>,
+  { workspaceId, scope }: RpcInput<typeof notesListRpc>,
   context: PluginHandlerContext,
 ): Promise<RpcOutput<typeof notesListRpc>> {
-  return readListing(await notesDirectory(workspaceId, context));
+  return readListing(await notesDirectory(workspaceId, scope, context));
 }
 
 export async function initNotesHandler(
-  { workspaceId }: RpcInput<typeof notesInitRpc>,
+  { workspaceId, scope }: RpcInput<typeof notesInitRpc>,
   context: PluginHandlerContext,
 ): Promise<RpcOutput<typeof notesInitRpc>> {
-  const directory = await notesDirectory(workspaceId, context);
+  const directory = await notesDirectory(workspaceId, scope, context);
   await mkdir(directory, { recursive: true });
   // `wx` leaves an existing file alone: initialising twice never overwrites a note.
   await writeFile(path.join(directory, ".gitignore"), NOTES_GITIGNORE, { flag: "wx" }).catch(
     ignoreExisting,
   );
-  for (const name of DEFAULT_NOTES) {
+  for (const name of DEFAULT_NOTES[scope]) {
     await writeFile(path.join(directory, name), DEFAULT_CONTENT[name], { flag: "wx" }).catch(
       ignoreExisting,
     );
@@ -122,20 +149,20 @@ function ignoreExisting(cause: unknown): void {
 }
 
 export async function readNoteHandler(
-  { workspaceId, name }: RpcInput<typeof notesReadRpc>,
+  { workspaceId, scope, name }: RpcInput<typeof notesReadRpc>,
   context: PluginHandlerContext,
 ): Promise<RpcOutput<typeof notesReadRpc>> {
-  const file = notePath(await notesDirectory(workspaceId, context), name);
+  const file = notePath(await notesDirectory(workspaceId, scope, context), name);
   await assertRegularFile(file);
   const [text, info] = await Promise.all([readFile(file, "utf8"), stat(file)]);
   return { text, mtimeMs: info.mtimeMs };
 }
 
 export async function writeNoteHandler(
-  { workspaceId, name, text, expectedMtimeMs }: RpcInput<typeof notesWriteRpc>,
+  { workspaceId, scope, name, text, expectedMtimeMs }: RpcInput<typeof notesWriteRpc>,
   context: PluginHandlerContext,
 ): Promise<RpcOutput<typeof notesWriteRpc>> {
-  const directory = await notesDirectory(workspaceId, context);
+  const directory = await notesDirectory(workspaceId, scope, context);
   const file = notePath(directory, name);
   await mkdir(directory, { recursive: true });
   try {

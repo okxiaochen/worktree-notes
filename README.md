@@ -1,6 +1,6 @@
 # Worktree Notes
 
-A [Paseo](https://github.com/getpaseo/paseo) plugin: a Notes panel in the Explorer for each worktree's resources, plan and todo list, kept in `.paseo/notes/` and out of Git. See [OVERVIEW.md](OVERVIEW.md) for what it does.
+A [Paseo](https://github.com/getpaseo/paseo) plugin: a Notes panel in the Explorer with project notes shared by every worktree (`.paseo/project-notes/` in the project root) and notes for each worktree (`.paseo/notes/`), all kept out of Git. See [OVERVIEW.md](OVERVIEW.md) for what it does.
 
 ## Install
 
@@ -33,8 +33,8 @@ After changing code, run `paseo plugin reload worktree-notes`. Use a dev daemon 
 | Path                           | What it holds                                                              |
 | ------------------------------ | -------------------------------------------------------------------------- |
 | `shared/notes.ts`              | RPC and subscription contracts                                             |
-| `server/notes.ts`              | List, read, write and create notes; resolves the folder from the workspace |
-| `server/watch.ts`              | The folder watcher shared by every panel showing a worktree                |
+| `server/notes.ts`              | List, read, write and create notes; resolves both folders from the workspace |
+| `server/watch.ts`              | The folder watcher shared by every panel showing the same folder           |
 | `server/agent-instructions.ts` | The `agent.open.before` hook that tells agents about the notes             |
 | `client/notes-panel.tsx`       | The panel, preview and editor                                              |
 | `client/ask-bar.tsx`           | Ask in chat and Side chat for selected text                                |

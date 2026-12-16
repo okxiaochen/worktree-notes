@@ -1,7 +1,7 @@
 {
   "id": "worktree-notes",
   "name": "Worktree Notes",
-  "description": "Notes, plans and todos that live with each worktree, in the Explorer sidebar",
+  "description": "Project notes shared by every worktree, and plans and todos for each worktree, in the Explorer sidebar",
   "media": [],
   "requirements": {
     "paseo": ">=0.21.3"

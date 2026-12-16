@@ -1,10 +1,21 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
-/** A note is a Markdown file directly inside `<worktree>/.paseo/notes/`. */
+/** A note is a Markdown file directly inside a notes folder. */
 export const NOTE_NAME_PATTERN = /^[^./\\][^/\\]*\.md$/;
 
-export const DEFAULT_NOTES = ["resources.md", "plan.md", "todo.md"] as const;
+/**
+ * - `worktree`: `<worktree>/.paseo/notes/`, seen only in that worktree.
+ * - `project`: `<project root>/.paseo/project-notes/`, seen from every worktree of the project. A
+ *   separate folder name, because the project root is itself a worktree with its own notes.
+ */
+export const noteScope = z.enum(["worktree", "project"]);
+export type NoteScope = z.infer<typeof noteScope>;
+
+export const DEFAULT_NOTES = {
+  project: ["resources.md"],
+  worktree: ["plan.md", "todo.md"],
+} as const satisfies Record<NoteScope, readonly string[]>;
 
 const noteName = z.string().regex(NOTE_NAME_PATTERN, "Note names are Markdown files, like plan.md");
 
@@ -23,7 +34,7 @@ export type NotesListing = z.infer<typeof notesListing>;
 
 export const notesListRpc = defineRpc({
   name: "notes.list",
-  input: z.object({ workspaceId: z.string().min(1) }),
+  input: z.object({ workspaceId: z.string().min(1), scope: noteScope }),
   output: notesListing,
 });
 
@@ -33,19 +44,19 @@ export const notesListRpc = defineRpc({
  */
 export const notesWatchSubscription = defineSubscription({
   name: "notes.watch",
-  input: z.object({ workspaceId: z.string().min(1) }),
+  input: z.object({ workspaceId: z.string().min(1), scope: noteScope }),
   event: notesListing,
 });
 
 export const notesInitRpc = defineRpc({
   name: "notes.init",
-  input: z.object({ workspaceId: z.string().min(1) }),
+  input: z.object({ workspaceId: z.string().min(1), scope: noteScope }),
   output: z.object({ files: z.array(noteFile) }),
 });
 
 export const notesReadRpc = defineRpc({
   name: "notes.read",
-  input: z.object({ workspaceId: z.string().min(1), name: noteName }),
+  input: z.object({ workspaceId: z.string().min(1), scope: noteScope, name: noteName }),
   output: z.object({ text: z.string(), mtimeMs: z.number() }),
 });
 
@@ -53,6 +64,7 @@ export const notesWriteRpc = defineRpc({
   name: "notes.write",
   input: z.object({
     workspaceId: z.string().min(1),
+    scope: noteScope,
     name: noteName,
     text: z.string(),
     /** The mtime the editor last read. A different mtime on disk is a conflict. Omit to overwrite. */

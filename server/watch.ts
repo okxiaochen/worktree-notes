@@ -140,7 +140,7 @@ class NotesFolderWatch {
 
 const watches = new Map<string, NotesFolderWatch>();
 
-/** One watch per notes folder, shared by every subscriber showing that worktree. */
+/** One watch per notes folder, shared by every subscriber showing it: all worktrees of a project share its project folder. */
 export function follow(directory: string, listener: Listener): () => void {
   let folder = watches.get(directory);
   if (!folder) {
@@ -155,10 +155,10 @@ export function follow(directory: string, listener: Listener): () => void {
 }
 
 export async function watchNotesHandler(
-  { workspaceId }: SubscriptionInput<typeof notesWatchSubscription>,
+  { workspaceId, scope }: SubscriptionInput<typeof notesWatchSubscription>,
   context: PluginSubscriptionContext<NotesListing>,
 ): Promise<() => void> {
-  const directory = await notesDirectory(workspaceId, context);
+  const directory = await notesDirectory(workspaceId, scope, context);
   return follow(directory, (listing) => {
     context.push(listing).catch((cause: unknown) => {
       if (!context.signal.aborted) console.warn(`[worktree-notes] push failed: ${messageOf(cause)}`);

@@ -16,9 +16,9 @@ Notes are Markdown files outside Git:
 
 Each folder gets its own `.gitignore`, so notes never enter Git, in any repository. Any other `.md` file in either folder shows up too.
 
-Agents are told about both folders when they open. They read the notes before substantial work, save long-lived documents in the project notes and branch work in the worktree notes instead of only answering in chat, and keep both todo lists current as they go.
+Agents are told about both folders when they open. They read the notes before substantial work, save a plan or a document the user should keep in the folder it belongs to, and keep the todo lists honest: tick what is done, add only work that is really still open. They are asked to write to the notes when the work changes rather than every turn, and the plugin never sends a message to an agent on its own.
 
-After a turn in which an agent changed files or ran commands but left both `todo.md` files untouched, the plugin asks it once to update the list; the agent updates it or replies "no change". The reminder shows in the chat. Turn it off under Settings → Plugins → Worktree Notes. The panel updates as soon as a note changes on disk, whether an agent, a terminal or another client changed it.
+The panel updates as soon as a note changes on disk, whether an agent, a terminal or another client changed it.
 
 ## Where your notes go
 

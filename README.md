@@ -36,12 +36,9 @@ After changing code, run `paseo plugin reload worktree-notes`. Use a dev daemon 
 | `server/notes.ts`              | List, read, write and create notes; resolves both folders from the workspace |
 | `server/watch.ts`              | The folder watcher shared by every panel showing the same folder           |
 | `server/agent-instructions.ts` | The `agent.open.before` hook that tells agents about the notes             |
-| `server/todo-nudge.ts`         | The turn hooks that remind an agent to update its todo list                |
-| `shared/settings.ts`           | The reminder setting                                                       |
 | `client/notes-panel.tsx`       | The page of notes that expand in place, and the editor page                |
 | `client/note-editor.tsx`       | The editor: autosave and the changed-on-disk prompt                        |
 | `client/outline.ts`            | Reads titles, sections and todo phases out of a note's Markdown            |
-| `client/settings-screen.tsx`   | The settings screen                                                        |
 | `client/ask-bar.tsx`           | Ask in chat and Side chat for selected text                                |
 | `client/web.ts`                | CodeMirror; the only file that touches the DOM                             |
 

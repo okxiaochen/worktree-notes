@@ -42,18 +42,20 @@ async function resolveFolders(
 export function notesInstructions({ project, worktree }: NotesFolders): string {
   return `## Project and worktree notes
 
-The user keeps shared Markdown notes outside Git and reads and edits them in Paseo's Notes panel, so keep them accurate. There are two folders:
+The user keeps short Markdown notes outside Git and reads them in Paseo's Notes panel. They are the user's working notes, not a log of your work. There are two folders:
 
 - Project notes, \`${project}\`: shared by every worktree of this project. Long-lived material: \`resources.md\` (links to the PRD, tech spec, test reports and other key documents), \`todo.md\` (the project's roadmap and backlog, across branches), and documents such as architecture or decisions that outlive one branch.
-- Worktree notes, \`${worktree}\`: only this worktree. Work for this branch: \`plan.md\` (the current technical plan and the decisions behind it) and \`todo.md\` (the task list, as Markdown checkboxes grouped by phase).
+- Worktree notes, \`${worktree}\`: only this worktree. \`plan.md\` (the current technical plan and the decisions behind it) and \`todo.md\` (this branch's task list, \`- [ ]\` items grouped under \`## \` phases).
 
 Any other \`.md\` file in either folder is a document the user wants to keep.
 
 How to use them:
 
-- Before substantial work, read the notes that exist in both folders.
-- When you write a plan, design or other document the user should keep, save it in the folder it belongs to (update \`plan.md\`, or add a new \`.md\` file with a short lowercase name) and give its path in your reply instead of only answering in chat.
-- Keep both \`todo.md\` files current as you go, not at the end. Tasks for this branch go in the worktree's; project-wide work goes in the project's. Before you end any turn in which you finished, started or discovered a task, tick what you finished and add what you discovered. Keep each in phases (\`## \` headings) of \`- [ ]\` items; the panel shows the first phase with open items as the current one.
+- Read the notes that exist in both folders before substantial work.
+- Write to them when the work changes, not every turn. Changing nothing is the normal case: then leave the files alone and do not mention them.
+- \`todo.md\`: tick what you finished, and add an item only for work that is really still open — something you found but did not do, a decision the user owes, or a known problem. Never add a task you finished in the same turn, and never write what you just did. Tasks for this branch go in the worktree's \`todo.md\`; project-wide work goes in the project's.
+- \`plan.md\`: update it only when the approach or a decision changes, in as few lines as that change needs. It records the current approach and why, not alternatives you dropped or a narration of your steps.
+- Add a new \`.md\` file only for a document the user asked for or will clearly reuse, and give its path in your reply.
 - Edit in place. Do not delete or rewrite content you did not write unless the user asks.
 - If a folder does not exist and you need it, create it and put a \`.gitignore\` containing \`*\` inside it, so the notes stay out of Git.`;
 }

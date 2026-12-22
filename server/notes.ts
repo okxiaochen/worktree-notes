@@ -15,10 +15,16 @@ import {
 
 type DefaultNote = (typeof DEFAULT_NOTES)[NoteScope][number];
 
+// Each note opens with one italic line saying what belongs in it, so an agent reading the file
+// sees the shape even when it never saw the instructions. `isEmptyNote` treats the line as
+// scaffolding, and the panel's todo view skips it.
 const DEFAULT_CONTENT: Record<DefaultNote, string> = {
-  "resources.md": "# Resources\n\n| Resource | Notes |\n| --- | --- |\n|  |  |\n",
-  "plan.md": "# Plan\n\n",
-  "todo.md": "# Todo\n\n- [ ] \n",
+  "resources.md":
+    "# Resources\n\n_Links and pointers only: PRD, tech spec, test reports, dashboards, tickets._\n\n| Resource | Notes |\n| --- | --- |\n|  |  |\n",
+  "plan.md":
+    "# Plan\n\n_The current approach and the decisions behind it. Short, and updated when the approach changes._\n\n",
+  "todo.md":
+    "# Todo\n\n_Tasks only: `- [ ]` lines under `## ` phases. Anything else belongs in another note._\n\n- [ ] \n",
 };
 
 // Keeps notes out of Git in any repository: a `*` pattern ignores the folder and itself.

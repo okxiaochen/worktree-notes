@@ -358,8 +358,10 @@ function summarize(
   const { title, sections } = outline(text);
   const label = plainInline(title ?? "") || fileLabel(name);
   if (empty) return { title: label, detail: "Empty", todo: null };
-  const todo = parseTodo(text);
-  if (todo.total > 0) {
+  // Only todo.md gets the task view, which shows nothing but tasks. Any other note may mix a few
+  // checkboxes into its prose and must show all of it.
+  const todo = name === "todo.md" ? parseTodo(text) : null;
+  if (todo && todo.total > 0) {
     const now = currentPhase(todo);
     const open = todo.total - todo.done;
     return {
@@ -437,6 +439,12 @@ function TodoBody({
           {todo.done} / {todo.total}
         </Text>
       </View>
+      {/* Content that is not a task would otherwise be invisible here; say it is there. */}
+      {todo.stray > 0 ? (
+        <Text style={styles.rowMeta}>
+          {todo.stray} {todo.stray === 1 ? "line" : "lines"} that aren't tasks — edit to see them
+        </Text>
+      ) : null}
       {todo.phases.map((phase, index) => {
         const expanded = open.has(index);
         const done = phase.items.filter((item) => item.done).length;

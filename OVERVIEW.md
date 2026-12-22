@@ -16,7 +16,9 @@ Notes are Markdown files outside Git:
 
 Each folder gets its own `.gitignore`, so notes never enter Git, in any repository. Any other `.md` file in either folder shows up too.
 
-Agents are told about both folders when they open. They read the notes before substantial work, save a plan or a document the user should keep in the folder it belongs to, and keep the todo lists honest: tick what is done, add only work that is really still open. They are asked to write to the notes when the work changes rather than every turn, and the plugin never sends a message to an agent on its own.
+The three notes created for you have a shape and open with one italic line that says it: `resources.md` holds links and pointers, `plan.md` the current approach and the decisions behind it, `todo.md` nothing but `- [ ]` tasks under `## ` phases. Anything that does not fit goes in a note of its own, which can look however you like. A todo list that picked up prose or a table says so under its progress bar — "3 lines that aren't tasks" — instead of quietly hiding them.
+
+Agents are told about both folders when they open, and about each note's shape: links in `resources.md`, the approach in `plan.md`, only tasks in `todo.md`, everything else in a note of its own. They read the notes before substantial work, write to them when the work changes rather than every turn, and keep the todo lists honest: tick what is done, add only work that is really still open. The plugin never sends a message to an agent on its own.
 
 The panel updates as soon as a note changes on disk, whether an agent, a terminal or another client changed it.
 
@@ -35,7 +37,7 @@ Select text in the editor to ask about it. Ask in chat puts the note's path, the
 ## Limits
 
 - Selecting text to ask works in Edit mode only.
-- The overview reads todo lists as `## ` phases of `- [ ]` tasks.
+- Todo lists are read as `## ` phases of `- [ ]` tasks; anything else in them is counted, not shown.
 - Phones show notes read-only.
 - Providers that do not take system instructions, such as ACP providers, are not told about the notes. Codex needs 0.121.0 or later.
 - Requires Paseo 0.21.3 or later. Tested on macOS and Linux.

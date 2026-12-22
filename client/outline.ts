@@ -5,12 +5,14 @@ export type Outline = { title: string | null; intro: string; sections: Section[]
 
 export type TodoItem = { text: string; done: boolean; line: number };
 export type TodoPhase = { title: string; items: TodoItem[] };
-export type Todo = { phases: TodoPhase[]; done: number; total: number };
+export type Todo = { phases: TodoPhase[]; done: number; total: number; stray: number };
 
 const HEADING_1 = /^#\s+(.+?)\s*#*\s*$/;
 const HEADING_2 = /^##\s+(.+?)\s*#*\s*$/;
 const FENCE = /^\s*(```|~~~)/;
 const TASK = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/;
+/** The one italic line a note template opens with, saying what belongs in the note. */
+const HINT = /^([_*])(?![\s_*]).*\1$/;
 
 /** Splits at `## ` headings, skipping fenced code. The first `# ` heading becomes the title. */
 export function outline(text: string): Outline {
@@ -40,14 +42,25 @@ export function outline(text: string): Outline {
   };
 }
 
-/** Checkbox items grouped by their `## ` heading; items before any heading form an untitled phase. */
+/**
+ * Checkbox items grouped by their `## ` heading; items before any heading form an untitled phase.
+ * `stray` counts the lines that are none of those, which the view below shows rather than hides.
+ */
 export function parseTodo(text: string): Todo {
   const phases: TodoPhase[] = [];
   let current: TodoPhase | null = null;
   let inFence = false;
+  let stray = 0;
+  // Lines before the first phase or task: one line of preface is the note's own, more is drift.
+  let preface = 0;
   text.split("\n").forEach((line, index) => {
-    if (FENCE.test(line)) inFence = !inFence;
-    if (inFence) return;
+    const fence = FENCE.test(line);
+    if (fence || inFence) {
+      // A code block in a todo list is not a task either.
+      if (fence) inFence = !inFence;
+      stray += 1;
+      return;
+    }
     const h2 = HEADING_2.exec(line);
     if (h2) {
       current = { title: h2[1]!, items: [] };
@@ -55,7 +68,14 @@ export function parseTodo(text: string): Todo {
       return;
     }
     const task = TASK.exec(line);
-    if (!task || !task[2]!.trim()) return;
+    if (!task || !task[2]!.trim()) {
+      // Blank lines, the title and the hint line are scaffolding; an empty checkbox is too.
+      const trimmed = line.trim();
+      if (!trimmed || task || HEADING_1.test(trimmed) || HINT.test(trimmed)) return;
+      if (phases.length === 0) preface += 1;
+      else stray += 1;
+      return;
+    }
     if (!current) {
       current = { title: "", items: [] };
       phases.push(current);
@@ -67,6 +87,7 @@ export function parseTodo(text: string): Todo {
     phases: phases.filter((phase) => phase.items.length > 0),
     done: items.filter((item) => item.done).length,
     total: items.length,
+    stray: stray + Math.max(0, preface - 1),
   };
 }
 
@@ -120,6 +141,7 @@ export function isEmptyNote(text: string): boolean {
     if (!trimmed || HEADING_1.test(trimmed)) return false;
     if (/^\|?[\s|:-]*\|?$/.test(trimmed)) return false;
     if (/^[-*+]\s+\[[ xX]\]\s*$/.test(trimmed)) return false;
+    if (HINT.test(trimmed)) return false;
     return true;
   });
   // A table whose only remaining line is its header row is still empty.

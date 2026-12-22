@@ -44,18 +44,23 @@ export function notesInstructions({ project, worktree }: NotesFolders): string {
 
 The user keeps short Markdown notes outside Git and reads them in Paseo's Notes panel. They are the user's working notes, not a log of your work. There are two folders:
 
-- Project notes, \`${project}\`: shared by every worktree of this project. Long-lived material: \`resources.md\` (links to the PRD, tech spec, test reports and other key documents), \`todo.md\` (the project's roadmap and backlog, across branches), and documents such as architecture or decisions that outlive one branch.
-- Worktree notes, \`${worktree}\`: only this worktree. \`plan.md\` (the current technical plan and the decisions behind it) and \`todo.md\` (this branch's task list, \`- [ ]\` items grouped under \`## \` phases).
+- Project notes, \`${project}\`: shared by every worktree of this project — whatever outlives one branch.
+- Worktree notes, \`${worktree}\`: only this worktree — the work on this branch.
 
-Any other \`.md\` file in either folder is a document the user wants to keep.
+Three notes have a fixed shape, because the panel reads them that way and shows nothing else:
+
+- \`resources.md\` (project): links and pointers only — the PRD, tech spec, test reports, dashboards, tickets — one line each with a few words of context.
+- \`plan.md\` (worktree): the current technical approach and the decisions behind it, in prose under \`## \` headings. Not a task list, not a diary of steps.
+- \`todo.md\` (both folders): tasks only — \`- [ ]\` and \`- [x]\` lines grouped under \`## \` phases. Findings, background, tables, explanations and status reports are not tasks and do not belong here. Tasks for this branch go in the worktree's; project-wide work goes in the project's.
+
+Each of those three opens with one italic line repeating its shape; leave that line in place. Keep the shape — and when something worth keeping does not fit it, that is what another note is for: add an \`.md\` file in the folder it belongs to, named for its subject, written however it needs to be written, and give its path in your reply. Those notes are yours to shape; the three above are not.
 
 How to use them:
 
 - Read the notes that exist in both folders before substantial work.
 - Write to them when the work changes, not every turn. Changing nothing is the normal case: then leave the files alone and do not mention them.
-- \`todo.md\`: tick what you finished, and add an item only for work that is really still open — something you found but did not do, a decision the user owes, or a known problem. Never add a task you finished in the same turn, and never write what you just did. Tasks for this branch go in the worktree's \`todo.md\`; project-wide work goes in the project's.
-- \`plan.md\`: update it only when the approach or a decision changes, in as few lines as that change needs. It records the current approach and why, not alternatives you dropped or a narration of your steps.
-- Add a new \`.md\` file only for a document the user asked for or will clearly reuse, and give its path in your reply.
+- \`todo.md\`: tick what you finished, and add an item only for work that is really still open — something you found but did not do, a decision the user owes, or a known problem. Never add a task you finished in the same turn, and never write what you just did.
+- \`plan.md\`: update it only when the approach or a decision changes, in as few lines as that change needs.
 - Edit in place. Do not delete or rewrite content you did not write unless the user asks.
 - If a folder does not exist and you need it, create it and put a \`.gitignore\` containing \`*\` inside it, so the notes stay out of Git.`;
 }
